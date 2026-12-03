@@ -179,11 +179,14 @@ describe('Responder', () => {
       withDone((done) => {
         const { responder } = harness(records, bridgeable)
 
-        // should only get called once
-        responder.once('event', done)
+        const listener = sinon.spy()
+        responder.once('event', listener)
 
         responder.emit('event')
         responder.emit('event')
+
+        expect(listener).to.have.been.calledOnce
+        done()
       })
     )
   })
@@ -245,19 +248,20 @@ describe('Responder', () => {
       withDone((done) => {
         const { responder, cache, probe } = harness(records, bridgeable)
 
-        function onSuccess(wasCompletedEarly) {
+        const onSuccess = sinon.spy((wasCompletedEarly: boolean) => {
           expect(wasCompletedEarly).to.be.true
-          done()
-        }
+        })
 
         // alter stub behavior
         cache.has.returns(true)
 
         ;(responder as any)._sendProbe(onSuccess, _.noop)
         expect(probe.add).to.not.have.been.called
+        expect(onSuccess).to.have.been.calledOnce
 
         // reset stub behavior
         cache.has.resetBehavior()
+        done()
       })
     )
 

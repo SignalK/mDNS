@@ -422,11 +422,8 @@ describe('Browser', function () {
         const { browser, query, resolver } = harness('_http._tcp')
         const createServiceResolver = sinon.spy(browser as any, 'createServiceResolver')
 
-        // done x2 would throw:
-        browser.on('serviceUp', () => {
-          expect(createServiceResolver).to.have.been.calledOnce
-          done()
-        })
+        const serviceUp = sinon.spy()
+        browser.on('serviceUp', serviceUp)
 
         browser.start()
 
@@ -434,6 +431,12 @@ describe('Browser', function () {
         setTimeout(() => query.emit('answer', PTR), 10)
         setTimeout(() => query.emit('answer', PTR), 10)
         setTimeout(() => resolver.emit('resolved'), 10)
+
+        setTimeout(() => {
+          expect(createServiceResolver).to.have.been.calledOnce
+          expect(serviceUp).to.have.been.calledOnce
+          done()
+        }, 20)
       })
     )
 

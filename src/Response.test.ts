@@ -89,10 +89,14 @@ describe('MulticastResponse', () => {
       withDone((done) => {
         const response = new MulticastResponse(intf, offswitch)
 
-        response.on('stopped', done) // <-- more than once throws error
+        const stopped = sinon.spy()
+        response.on('stopped', stopped)
 
         response.stop()
         response.stop() // <-- does nothing
+
+        expect(stopped).to.have.been.calledOnce
+        done()
       })
     )
   })
