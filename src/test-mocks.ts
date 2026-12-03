@@ -269,3 +269,12 @@ export { UnicastResponseStub as UnicastResponse }
 export { GoodbyeStub as Goodbye }
 export { ServiceResolverStub as ServiceResolver }
 export { ResponderStub as Responder }
+
+// Callback-style tests: vitest has no `done`, so wrap them in a promise. As
+// with a `done` callback, any argument fails the test.
+export function withDone(fn: (done: (err?: unknown) => void) => void): () => Promise<void> {
+  return () =>
+    new Promise<void>((resolve, reject) => {
+      fn((err) => (err ? reject(err instanceof Error ? err : new Error(String(err))) : resolve()))
+    })
+}
