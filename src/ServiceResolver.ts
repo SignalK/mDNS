@@ -165,7 +165,7 @@ export class ServiceResolver extends StateMachine {
       this._processRecords(records)
     }
 
-    this.isResolved() ? this.transition('resolved') : this.transition('unresolved')
+    this.transition(this.isResolved() ? 'resolved' : 'unresolved')
   }
 
   stop() {
@@ -451,7 +451,7 @@ export class ServiceResolver extends StateMachine {
     })
 
     // process any found records
-    answers.length && this.handle('incomingRecords', answers)
+    if (answers.length) this.handle('incomingRecords', answers)
   }
 
   /**

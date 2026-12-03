@@ -1,5 +1,3 @@
-import * as os from 'os'
-
 import * as misc from './misc'
 import * as validate from './validate'
 import { ServiceType } from './ServiceType'
@@ -330,12 +328,12 @@ export class Advertisement extends EventEmitter {
     // immediate shutdown (forced or if there aren't any active responders)
     // or wait for goodbyes on a clean shutdown
     if (forceImmediate || !numResponders) {
-      this._serviceResponder && this._serviceResponder.stop()
-      this._hostnameResponder && this._hostnameResponder.stop()
+      this._serviceResponder?.stop()
+      this._hostnameResponder?.stop()
       shutdown()
     } else {
-      this._serviceResponder && this._serviceResponder.goodbye(done)
-      this._hostnameResponder && this._hostnameResponder.goodbye(done)
+      this._serviceResponder?.goodbye(done)
+      this._hostnameResponder?.goodbye(done)
     }
   }
 
@@ -389,8 +387,8 @@ export class Advertisement extends EventEmitter {
     //console.log(`[debug]: Waking from sleep, restarting "${this._id}"`);
 
     // stop responders if they exist
-    this._serviceResponder && this._serviceResponder.stop()
-    this._hostnameResponder && this._hostnameResponder.stop()
+    this._serviceResponder?.stop()
+    this._hostnameResponder?.stop()
 
     this._hostnameResponder = null
     this._serviceResponder = null
@@ -406,7 +404,7 @@ export class Advertisement extends EventEmitter {
     //console.log(`[debug]: Trying to find the default route (${this._id})`);
 
     return new Promise<void>((resolve, reject) => {
-      let timeout = setTimeout(() => {
+      const timeout = setTimeout(() => {
         //console.log(`[debug]: Timed out getting default route (${this._id})`);
         reject(new Error(`Timed out getting default route (${this._id})`))
       }, 500)

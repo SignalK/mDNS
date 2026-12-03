@@ -10,7 +10,6 @@ import { RType } from './constants'
 import { PTRRecord, ResourceRecord } from './ResourceRecord'
 const STATE = { STOPPED: 'stopped', STARTED: 'started' } as const
 
-import type { Advertisement } from './Advertisement'
 import { MulticastDNS } from './MulticastDNS'
 import { Service } from './Service'
 
@@ -263,10 +262,10 @@ export class Browser extends EventEmitter {
 
     // [debug]: Found new service type: "${name}";
 
-    let { service, protocol } = misc.parse(name)
+    const { service: rawService, protocol } = misc.parse(name)
 
     // remove any leading underscores for users
-    service = service.replace(/^_/, '')
+    const service = rawService.replace(/^_/, '')
 
     const serviceType = { name: service, protocol: <'tcp' | 'udp'>protocol.replace(/^_/, '') }
 

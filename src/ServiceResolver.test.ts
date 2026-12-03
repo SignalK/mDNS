@@ -333,7 +333,7 @@ describe('ServiceResolver', () => {
     })
 
     it('should check interface caches before sending queries', () => {
-      const { resolver, query, networkInterface, cache } = harness()
+      const { resolver, query, cache } = harness()
       sinon.stub(resolver, 'handle')
 
       cache.find.returns([TXT])

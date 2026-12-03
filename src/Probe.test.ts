@@ -2,14 +2,7 @@ import { expect } from 'chai'
 import sinon from 'sinon'
 
 import { Packet } from './Packet'
-import {
-  AAAARecord,
-  ARecord,
-  NSECRecord,
-  ResourceRecord,
-  SRVRecord,
-  TXTRecord
-} from './ResourceRecord'
+import { AAAARecord, ARecord, NSECRecord, SRVRecord, TXTRecord } from './ResourceRecord'
 import { Probe } from './Probe'
 
 import * as Fake from './test-mocks'

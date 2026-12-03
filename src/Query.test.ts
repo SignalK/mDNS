@@ -3,14 +3,7 @@ import sinon from 'sinon'
 
 import { Packet } from './Packet'
 import { QueryRecord } from './QueryRecord'
-import {
-  AAAARecord,
-  ARecord,
-  PTRRecord,
-  ResourceRecord,
-  SRVRecord,
-  TXTRecord
-} from './ResourceRecord'
+import { AAAARecord, ARecord, PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord'
 import { ExpiringRecordCollection } from './ExpiringRecordCollection'
 import { Query } from './Query'
 

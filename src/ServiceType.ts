@@ -120,7 +120,7 @@ export class ServiceType {
    *            ```
    */
   static tcp(input: string | string[]) {
-    let components = typeof input === 'string' ? input.split(',') : input
+    const components = typeof input === 'string' ? input.split(',') : input
     components.splice(1, 0, '_tcp')
     return new ServiceType(components)
   }
@@ -139,7 +139,7 @@ export class ServiceType {
    *            ```
    */
   static udp(input: string | string[]) {
-    let components = typeof input === 'string' ? input.split(',') : input
+    const components = typeof input === 'string' ? input.split(',') : input
     components.splice(1, 0, '_udp')
     return new ServiceType(components)
   }

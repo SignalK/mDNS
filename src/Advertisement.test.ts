@@ -96,13 +96,13 @@ describe('Advertisement', () => {
     const responder = Fake.Responder()
 
     class Advertisement extends RealAdvertisement {
-      protected resolveNetworkInterface(name?: string): NetworkInterface {
+      protected resolveNetworkInterface(_name?: string): NetworkInterface {
         return networkInterface
       }
 
       protected createResponder(
-        records: ResourceRecord[],
-        bridgeable: ResourceRecord[]
+        _records: ResourceRecord[],
+        _bridgeable: ResourceRecord[]
       ): Responder {
         return <any>responder
       }

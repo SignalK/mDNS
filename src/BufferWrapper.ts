@@ -273,9 +273,7 @@ export class BufferWrapper {
    */
   _getCompressedLabels(labels) {
     const copy = [...labels]
-    const wrapper = this
-
-    function compress(lastPointer?) {
+    const compress = (lastPointer?) => {
       // re-loop on each compression attempt
       copy.forEach((label, index) => {
         // if a pointer was found on the last compress call, don't bother trying
@@ -285,9 +283,9 @@ export class BufferWrapper {
         if (label.length === 1 && label[0] === 0) return
 
         const subset = copy.slice(index)
-        const pos = wrapper.indexOf(Buffer.concat(subset))
+        const pos = this.indexOf(Buffer.concat(subset))
 
-        if (!!~pos) {
+        if (~pos) {
           const pointer = Buffer.alloc(2)
           pointer.writeUInt16BE(0xc000 + pos, 0)
 

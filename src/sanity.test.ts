@@ -4,7 +4,6 @@ import { jest } from '@jest/globals'
 import { Browser } from './Browser'
 import { Advertisement } from './Advertisement'
 import { ServiceType } from './ServiceType'
-import { MulticastDNS } from './MulticastDNS'
 import { Platform } from './Platform'
 
 import _ from 'lodash'
@@ -44,21 +43,19 @@ describe('Sanity tests:', function () {
   it('advertisements should rename if they find a conflict', function (done) {
     const options = { name: 'Test #2' }
     const callback = _.after(3, done)
-    let ad_1, ad_2
-
     function stop() {
       ad_1.stop(false, callback)
       ad_2.stop(false, callback)
     }
 
-    ad_2 = new Advertisement('_test._tcp', 5555, options) // <-- conflicting port!
+    const ad_2 = new Advertisement('_test._tcp', 5555, options) // <-- conflicting port!
       .on('instanceRenamed', (name) => {
         expect(name).to.equal('Test #2 (2)')
         callback() // must be called for test to complete
       })
       .on('active', () => stop())
 
-    ad_1 = new Advertisement(ServiceType.tcp('test'), 4444, options)
+    const ad_1 = new Advertisement(ServiceType.tcp('test'), 4444, options)
       .on('instanceRenamed', () => {
         done(new Error('First service was renamed! There should not have been a conflict yet!'))
       })
@@ -74,20 +71,18 @@ describe('Sanity tests:', function () {
   it('advertisements should not rename if without conflict', function (done) {
     const options = { name: 'Test #3' }
     const callback = _.after(2, done)
-    let ad_1, ad_2
-
     function stop() {
       ad_1.stop(false, callback)
       ad_2.stop(false, callback)
     }
 
-    ad_2 = new Advertisement('_test._tcp', 4444, options) // <-- NO conflict
+    const ad_2 = new Advertisement('_test._tcp', 4444, options) // <-- NO conflict
       .on('instanceRenamed', () => {
         throw new Error('Was renamed!')
       })
       .on('active', () => stop())
 
-    ad_1 = new Advertisement(ServiceType.tcp('test'), 4444, options)
+    const ad_1 = new Advertisement(ServiceType.tcp('test'), 4444, options)
       .on('instanceRenamed', () => {
         throw new Error('Was renamed!')
       })
@@ -98,7 +93,7 @@ describe('Sanity tests:', function () {
   // Create an advertisement and then see that the resolve.resolveService() convenience API
   // can find it. This can take about 60 seconds on a heavily populated network (30 devices).
   it('should be able to resolve from an advertisement', function (done) {
-    let ad = new Advertisement(ServiceType.tcp('test'), 4444, { name: 'Test #3' })
+    const ad = new Advertisement(ServiceType.tcp('test'), 4444, { name: 'Test #3' })
       .on('active', async () => {
         const fullname = 'Test #3._test._tcp.local.'
 
@@ -132,8 +127,6 @@ describe('Sanity tests:', function () {
   // and consider the test a success.
   // This is a quick one, should only take about 3 seconds on a heavily populated network (30 devices).
   it('browsers should listen to advertisement changes', function (done) {
-    let updated = false
-
     const ad = new Advertisement('_test._tcp', 4444, { name: 'Test #4' }).start()
 
     const browser = new Browser('_test._tcp')
@@ -149,7 +142,6 @@ describe('Sanity tests:', function () {
         if (service.name === ad.instanceName && service.port === ad.port) {
           setTimeout(() => {
             ad.updateTXT({ key: 'value' })
-            updated = true
           })
         }
       })

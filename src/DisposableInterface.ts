@@ -86,9 +86,6 @@ export class DisposableInterface extends NetworkInterface {
       socket.on('message', this._onMessage.bind(this))
 
       socket.on('listening', () => {
-        const sinfo = socket.address()
-        // [debug]: ${this._id} listening on ${sinfo.address}:${sinfo.port};
-
         this._sockets.push(socket)
         resolve()
       })

@@ -8,8 +8,6 @@ import { RType } from './constants'
 import { RClass } from './constants'
 import { QueryRecord } from './QueryRecord'
 
-import * as hex from './hex'
-
 describe('QueryRecord', function () {
   const queriesDir = path.resolve(__dirname, './../test-data/queries/')
 

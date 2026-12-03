@@ -1,4 +1,3 @@
-import * as os from 'os'
 import * as dgram from 'dgram'
 
 import { Packet } from './Packet'
@@ -7,7 +6,6 @@ import { ExpiringRecordCollection } from './ExpiringRecordCollection'
 import { Mutex } from './Mutex'
 
 import * as misc from './misc'
-import * as hex from './hex'
 import { Platform } from './Platform'
 
 const MDNS_PORT = 5353
@@ -27,7 +25,7 @@ const MDNS_ADDRESS = { IPv4: '224.0.0.251', IPv6: 'FF02::FB' }
  */
 function isLocal(ip: string) {
   // IPv6
-  if (!!~ip.indexOf(':')) {
+  if (~ip.indexOf(':')) {
     return (
       /^::1$/.test(ip) ||
       /^fe80/i.test(ip) ||
@@ -224,9 +222,6 @@ export class NetworkInterface extends EventEmitter {
       })
 
       socket.on('listening', () => {
-        const sinfo = socket.address()
-        // [debug]: ${this._id} listening on ${sinfo.address}:${sinfo.port};
-
         // Make sure loopback is set to ensure we can communicate with any other
         // responders on the same machine. IP_MULTICAST_LOOP might default to
         // true so this may be redundant on some platforms.

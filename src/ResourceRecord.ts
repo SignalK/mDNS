@@ -692,7 +692,7 @@ export class NSECRecord extends ResourceRecord {
     const rdataLength = wrapper.readUInt16BE()
     const rdataEnd = wrapper.tell() + rdataLength
 
-    const _name = wrapper.readFQDN() // doesn't matter, ignored
+    wrapper.readFQDN() // doesn't matter, ignored
     const block = wrapper.readUInt8() // window block for rrtype bitfield
     const len = wrapper.readUInt8() // number of octets in bitfield
 

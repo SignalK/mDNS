@@ -174,7 +174,7 @@ describe('NetworkInterface', function () {
       socket.address.returns(<any>{})
 
       class NetworkInterfaceWithMocks extends NetworkInterface {
-        protected createSocket(type: dgram.SocketType): Socket {
+        protected createSocket(_type: dgram.SocketType): Socket {
           return socket
         }
       }
@@ -186,7 +186,7 @@ describe('NetworkInterface', function () {
     }
 
     function bindSocket(networkInterface: NetworkInterface): Promise<void> {
-      let promise = (networkInterface as any)._bindSocket()
+      const promise = (networkInterface as any)._bindSocket()
       jest.advanceTimersByTime(11)
       return promise
     }
@@ -197,10 +197,6 @@ describe('NetworkInterface', function () {
 
     function emitSocketError(socket: dgram.Socket) {
       setTimeout(() => socket.emit('error'), 10)
-    }
-
-    function getSocket(networkInterface: NetworkInterface): dgram.Socket {
-      return (networkInterface as any)._sockets[0]
     }
 
     beforeEach(() => sinon.resetHistory())
@@ -298,11 +294,10 @@ describe('NetworkInterface', function () {
     }
 
     const PacketConstructor = sinon.stub()
-    let revert
 
     function harness(packet: Packet) {
       class NetworkInterfaceWithMocks extends NetworkInterface {
-        protected createPacket(msg: Buffer, origin: dgram.RemoteInfo): Packet {
+        protected createPacket(_msg: Buffer, _origin: dgram.RemoteInfo): Packet {
           return packet
         }
       }
@@ -447,7 +442,7 @@ describe('NetworkInterface', function () {
 
       networkInterface.send(packet, destination, callback)
 
-      let callArgs = socket.send.firstCall.args as any[]
+      const callArgs = socket.send.firstCall.args as any[]
       expect(callArgs[3]).to.equal(destination.port)
       expect(callArgs[4]).to.equal(destination.address)
       expect(callback).to.have.been.called
@@ -472,13 +467,13 @@ describe('NetworkInterface', function () {
 
       networkInterface.send(packet, null, callback)
 
-      let callArgs = socket.send.firstCall.args as any[]
+      const callArgs = socket.send.firstCall.args as any[]
       expect(callArgs[3]).to.equal(5353)
       expect(callArgs[4]).to.equal('224.0.0.251')
     })
 
     it('should add outgoing answers to interface history', function () {
-      const { networkInterface, socket } = harness()
+      const { networkInterface } = harness()
 
       const packet = new Packet()
       packet.setAnswers([answer])
