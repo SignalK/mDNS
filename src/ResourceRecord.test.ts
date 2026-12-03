@@ -6,7 +6,6 @@ import _ from 'lodash'
 
 import { BufferWrapper } from './BufferWrapper'
 import { QueryRecord } from './QueryRecord'
-import * as hex from './hex'
 import { RType } from './constants'
 import { RClass } from './constants'
 

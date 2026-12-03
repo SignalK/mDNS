@@ -84,7 +84,7 @@ export class MulticastDNS {
    * Query mDNS for the given hostname looking for an SRV (DNS service) record.
    */
   static async SRV(name: string, opts?: ResolverOptions) {
-    let { target, port } = (await this.query<SRVRecord>(name, 'SRV', opts)).answer
+    const { target, port } = (await this.query<SRVRecord>(name, 'SRV', opts)).answer
     return { target, port }
   }
 
@@ -92,7 +92,7 @@ export class MulticastDNS {
    * Query mDNS for the given hostname looking for a TXT (text) record.
    */
   static async TXT(name, opts?) {
-    let { txt, txtRaw } = (await this.query<TXTRecord>(name, 'TXT', opts)).answer
+    const { txt, txtRaw } = (await this.query<TXTRecord>(name, 'TXT', opts)).answer
     return { txt, txtRaw }
   }
 

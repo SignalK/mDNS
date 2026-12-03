@@ -1,6 +1,7 @@
 import * as os from 'os'
 import * as util from 'node:util'
 
+// eslint-disable-next-line no-control-regex -- matches ANSI colour escapes
 const remove_colors_re = /\x1B\[([0-9]{1,2}(;[0-9]{1,2})?)?[m|K]/g
 
 /**
@@ -50,7 +51,7 @@ export function parse(fullname) {
   // - 'Instance No. 1._http._tcp.local.'
   // - 'SubTypeName._sub._http._tcp.local.'
   if (!!~fullname.indexOf('._tcp.') || !!~fullname.indexOf('._udp.')) {
-    obj.protocol = !!~fullname.indexOf('._tcp.') ? '_tcp' : '_udp'
+    obj.protocol = ~fullname.indexOf('._tcp.') ? '_tcp' : '_udp'
 
     // [['Instance No', ' 1', '_http'], [local]]
     const parts = fullname.split(obj.protocol).map((part) => part.split('.').filter((p) => !!p))
@@ -208,7 +209,7 @@ export function makeReadableTXT(
   Object.keys(obj)
     .filter((key) => obj[key] !== false)
     .forEach((key) => {
-      let value = obj[key]
+      const value = obj[key]
       if (typeof value === 'number' || Buffer.isBuffer(value)) {
         result[key] = value.toString()
       } else {
@@ -221,7 +222,7 @@ export function makeReadableTXT(
 
 export function defaults<T>(obj: T, defaults: Partial<T>) {
   Object.keys(defaults).forEach((key) => {
-    if (!obj.hasOwnProperty(key)) obj[key] = defaults[key]
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) obj[key] = defaults[key]
   })
 }
 

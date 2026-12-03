@@ -1,4 +1,4 @@
-const misc = require('./misc')
+import * as misc from './misc'
 
 function chunk(arr, size) {
   let i = 0

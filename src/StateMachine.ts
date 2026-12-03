@@ -1,7 +1,5 @@
 import { EventEmitter } from 'node:events'
 
-const has = (obj, prop) => prop in obj
-
 type StateMap = Record<string, Record<string, (...args) => void>>
 
 export class StateMachine extends EventEmitter {
@@ -19,7 +17,7 @@ export class StateMachine extends EventEmitter {
   private domain: never
 
   private invoke(state, eventName, ...args) {
-    let func = this.states[state]?.[eventName]
+    const func = this.states[state]?.[eventName]
     if (func !== undefined) {
       if (typeof func !== 'function')
         throw new Error(
@@ -32,8 +30,6 @@ export class StateMachine extends EventEmitter {
 
   transition(to, ...args) {
     if (!this.states[to]) throw new Error(`Can't transition, state ${to} doesn't exist!`)
-
-    let from = this.state
 
     //console.log(`[${this.constructor.name}] ${from ?? '<initial>'} -> ${to}`);
 

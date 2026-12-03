@@ -73,6 +73,7 @@ export function label(str: string, name = 'label') {
     throw new ValidationError(`${name} name can't be an empty string`)
   }
 
+  // eslint-disable-next-line no-control-regex -- rejects control characters
   if (/[\x00-\x1F]|\x7F/.test(str)) {
     throw new ValidationError(`${name} name '${str}' can't contain control chars`)
   }
@@ -122,7 +123,7 @@ export function txt(obj) {
       throw new ValidationError(`Key '${key}' in TXT is > 9 chars`)
     }
 
-    if (!!~key.indexOf('=')) {
+    if (~key.indexOf('=')) {
       throw new ValidationError(`Key '${key}' in TXT contains a '='`)
     }
 

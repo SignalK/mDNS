@@ -42,7 +42,7 @@ export class Probe extends EventEmitter {
 
     intf.on('answer', (this._onAnswerHandler = (packet: Packet) => this._onAnswer(packet)))
     intf.on('probe', (this._onProbeHandler = (packet: Packet) => this._onProbe(packet)))
-    intf.on('error', (this._onErrorHandler = (err: Error) => this.stop()))
+    intf.on('error', (this._onErrorHandler = () => this.stop()))
 
     offswitch.once('stop', (this._stopHandler = () => this.stop()))
 
@@ -147,7 +147,8 @@ export class Probe extends EventEmitter {
     this._timers.setLazy(
       'next-probe',
       () => {
-        this._numProbesSent === 3 ? this._complete() : this._send()
+        if (this._numProbesSent === 3) this._complete()
+        else this._send()
       },
       250
     )

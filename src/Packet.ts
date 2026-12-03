@@ -1,4 +1,3 @@
-import * as os from 'node:os'
 import * as util from 'node:util'
 import * as misc from './misc'
 

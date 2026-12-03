@@ -53,7 +53,7 @@ export class TimerContainer {
   private _lazyTimers: Record<string, NodeJS.Timeout>
 
   has(id) {
-    return this._timers.hasOwnProperty(id) || this._lazyTimers.hasOwnProperty(id)
+    return Object.hasOwn(this._timers, id) || Object.hasOwn(this._lazyTimers, id)
   }
 
   count() {
@@ -122,12 +122,12 @@ export class TimerContainer {
       Object.keys(this._lazyTimers).forEach((timer) => this.clear(timer))
     }
 
-    if (this._timers.hasOwnProperty(id)) {
+    if (Object.hasOwn(this._timers, id)) {
       clearTimeout(this._timers[id])
       delete this._timers[id]
     }
 
-    if (this._lazyTimers.hasOwnProperty(id)) {
+    if (Object.hasOwn(this._lazyTimers, id)) {
       clearTimeout(this._lazyTimers[id])
       delete this._lazyTimers[id]
     }

@@ -35,7 +35,7 @@ describe('DisposableInterface', function () {
     socket.address.returns(<any>{})
 
     class DisposableInterfaceWithMocks extends RealDisposableInterface {
-      protected createSocket(type: SocketType): Socket {
+      protected createSocket(_type: SocketType): Socket {
         return socket
       }
     }

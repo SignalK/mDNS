@@ -19,11 +19,11 @@ describe('Browser', function () {
     const resolver = Fake.ServiceResolver()
 
     class BrowserWithMocks extends Browser {
-      protected createServiceResolver(name: string): ServiceResolver {
+      protected createServiceResolver(_name: string): ServiceResolver {
         return <any>resolver
       }
 
-      protected resolveNetworkInterface(name?: string): NetworkInterface {
+      protected resolveNetworkInterface(_name?: string): NetworkInterface {
         return intf
       }
 

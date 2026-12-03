@@ -1,5 +1,4 @@
 import { expect } from 'chai'
-import sinon from 'sinon'
 import _ from 'lodash'
 
 import * as validate from './validate'

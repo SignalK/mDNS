@@ -235,7 +235,7 @@ describe('ExpiringRecordCollection', function () {
 
   describe('#toArray()', function () {
     it('should return array of its records', () => {
-      let expiringRecordCollection = new ExpiringRecordCollection([TXT])
+      const expiringRecordCollection = new ExpiringRecordCollection([TXT])
       expect(expiringRecordCollection.toArray()).to.eql([TXT])
       jest.advanceTimersByTime(10_000)
     })
