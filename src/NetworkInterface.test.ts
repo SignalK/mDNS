@@ -412,9 +412,16 @@ describe('NetworkInterface', function () {
 
   describe('over IPv6', function () {
     const stub = Platform.getNetworkInterfaces as sinon.SinonStub
+    // IPv6 scopes are interface names, on Windows interface indexes
+    const SCOPE_IDS: Record<string, number> = { Ethernet: 11, 'Wi-Fi': 12, Tunnel: 13 }
+    const scope = (name: string) => `::%${process.platform === 'win32' ? SCOPE_IDS[name] : name}`
+    const withScope = (name: string, addrs: object[]) =>
+      addrs.map((addr) => ({ ...addr, scopeid: SCOPE_IDS[name] }))
+
     const withIPv6 = {
       ...interfaceAddresses,
-      'Wi-Fi': [
+      Ethernet: withScope('Ethernet', interfaceAddresses.Ethernet),
+      'Wi-Fi': withScope('Wi-Fi', [
         ...interfaceAddresses['Wi-Fi'],
         {
           address: '2001:db8:1::5',
@@ -422,10 +429,10 @@ describe('NetworkInterface', function () {
           netmask: 'ffff:ffff:ffff:ffff::',
           internal: false
         }
-      ],
-      Tunnel: [
+      ]),
+      Tunnel: withScope('Tunnel', [
         { address: 'fd00:aa::1', family: 'IPv6', netmask: 'ffff:ffff:ffff:ffff::', internal: false }
-      ]
+      ])
     }
 
     function sockets(v6Fails?: 'create' | 'bind') {
@@ -461,8 +468,8 @@ describe('NetworkInterface', function () {
 
       await networkInterface.bind()
 
-      expect(v6.setMulticastInterface).to.have.been.calledWith('::%Wi-Fi')
-      expect(v6.addMembership).to.have.been.calledOnceWith('FF02::FB', '::%Wi-Fi')
+      expect(v6.setMulticastInterface).to.have.been.calledWith(scope('Wi-Fi'))
+      expect(v6.addMembership).to.have.been.calledOnceWith('FF02::FB', scope('Wi-Fi'))
       expect((networkInterface as any)._sockets).to.have.lengthOf(2)
       networkInterface.stop()
     })
@@ -474,10 +481,9 @@ describe('NetworkInterface', function () {
       await networkInterface.bind()
 
       expect(v6.addMembership)
-        .to.have.been.calledWith('FF02::FB', '::%Ethernet')
-        .calledWith('FF02::FB', '::%Wi-Fi')
-        .calledWith('FF02::FB', '::%Tunnel')
-        .not.calledWith('FF02::FB', '::%Loopback')
+        .to.have.been.calledThrice.calledWith('FF02::FB', scope('Ethernet'))
+        .calledWith('FF02::FB', scope('Wi-Fi'))
+        .calledWith('FF02::FB', scope('Tunnel'))
       networkInterface.stop()
     })
 
@@ -530,10 +536,12 @@ describe('NetworkInterface', function () {
 
       it('should take link-local packets that arrived on it', async () => {
         expect(await received('fe80::99%Wi-Fi')).to.be.true
+        expect(await received('fe80::99%12')).to.be.true
       })
 
       it('should drop link-local packets of other interfaces', async () => {
         expect(await received('fe80::99%Ethernet')).to.be.false
+        expect(await received('fe80::99%11')).to.be.false
       })
 
       it('should take packets from its own IPv6 network', async () => {
