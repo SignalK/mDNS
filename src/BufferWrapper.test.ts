@@ -192,6 +192,21 @@ describe('BufferWrapper', function () {
       expect(() => bytes('0161 c000').readFQDN()).to.throw()
     })
 
+    it('should refuse a pointer that leads back to a pointer before the name', function () {
+      // the name starts at the pointer, which leads to "a" and the same pointer
+      const wrapper = bytes('0161 c000')
+      wrapper.seek(2)
+      expect(() => wrapper.readFQDN()).to.throw(/point back/)
+    })
+
+    it('should follow a chain of pointers that each point further back', function () {
+      // "b" + pointer to "a." at 0, then a name that is only a pointer to "b"
+      const wrapper = bytes('0161 00 0162 c000 c003')
+      wrapper.seek(7)
+      expect(wrapper.readFQDN()).to.equal('b.a.')
+      expect(wrapper.tell()).to.equal(9)
+    })
+
     it('should refuse two pointers that point at each other', function () {
       const wrapper = bytes('c002 c000')
       wrapper.seek(2)
@@ -208,9 +223,11 @@ describe('BufferWrapper', function () {
     })
 
     it('should refuse a name longer than 255 octets', function () {
-      const label = '3f' + '61'.repeat(63)
-      expect(() => bytes(label.repeat(4) + '00').readFQDN()).to.throw()
-      expect(bytes(label.repeat(3) + '00').readFQDN()).to.have.lengthOf(3 * 64)
+      const label = (n: number) => n.toString(16).padStart(2, '0') + '61'.repeat(n)
+      // 3 * 64 + 62 + 1 (root) = 255 octets
+      const longest = label(63).repeat(3) + label(61)
+      expect(bytes(longest + '00').readFQDN()).to.have.lengthOf(3 * 64 + 62)
+      expect(() => bytes(label(63).repeat(3) + label(62) + '00').readFQDN()).to.throw()
     })
 
     it('should refuse a name that runs past the end of the packet', function () {

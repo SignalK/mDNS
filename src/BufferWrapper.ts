@@ -1,4 +1,4 @@
-// RFC 1035 3.1: a name, as length octets and labels, is at most 255 octets
+// RFC 1035 3.1: a name, as length octets and labels with the root, is at most 255 octets
 const MAX_NAME_OCTETS = 255
 
 /**
@@ -196,14 +196,15 @@ export class BufferWrapper {
   readFQDN() {
     const labels: string[] = []
     let farthest: number | undefined
-    let size = 0
+    // the root label
+    let size = 1
 
-    // A pointer must go to an earlier position than the one it was read at
-    // (RFC 1035 4.1.4), so following pointers always ends.
+    // Each pointer must go to an earlier position than where the name, or the
+    // previous pointer, started reading (RFC 1035 4.1.4). The targets then
+    // strictly decrease, so following pointers always ends.
     let limit = this.position
 
     for (;;) {
-      const at = this.position
       const len = this.readUInt8()
       if (!len) break
 
@@ -221,7 +222,7 @@ export class BufferWrapper {
 
       // return here after following the pointers
       if (farthest === undefined) farthest = this.position
-      limit = at
+      limit = position
       this.seek(position)
     }
 
