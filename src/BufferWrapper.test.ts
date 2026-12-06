@@ -179,6 +179,44 @@ describe('BufferWrapper', function () {
   })
 
   describe('#readFQDN()', function () {
+    function bytes(hex: string) {
+      return new BufferWrapper(Buffer.from(hex.replace(/ /g, ''), 'hex'))
+    }
+
+    it('should refuse a pointer to itself', function () {
+      expect(() => bytes('c000').readFQDN()).to.throw()
+    })
+
+    it('should refuse a pointer that leads back into its own name', function () {
+      // "a" at 0, then a pointer to 0, which reads "a" and the pointer again
+      expect(() => bytes('0161 c000').readFQDN()).to.throw()
+    })
+
+    it('should refuse two pointers that point at each other', function () {
+      const wrapper = bytes('c002 c000')
+      wrapper.seek(2)
+      expect(() => wrapper.readFQDN()).to.throw()
+    })
+
+    it('should refuse a pointer forward', function () {
+      expect(() => bytes('c002 0161 00').readFQDN()).to.throw()
+    })
+
+    it('should refuse the reserved label types', function () {
+      expect(() => bytes('4161 00').readFQDN()).to.throw()
+      expect(() => bytes('8161 00').readFQDN()).to.throw()
+    })
+
+    it('should refuse a name longer than 255 octets', function () {
+      const label = '3f' + '61'.repeat(63)
+      expect(() => bytes(label.repeat(4) + '00').readFQDN()).to.throw()
+      expect(bytes(label.repeat(3) + '00').readFQDN()).to.have.lengthOf(3 * 64)
+    })
+
+    it('should refuse a name that runs past the end of the packet', function () {
+      expect(() => bytes('0161').readFQDN()).to.throw()
+    })
+
     it('should read basic names without pointers', function () {
       const wrapper = new BufferWrapper()
 
