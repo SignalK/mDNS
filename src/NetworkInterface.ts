@@ -30,7 +30,8 @@ const TRANSIENT_SEND_ERRORS = new Set([
 ])
 
 /**
- * Whether a unicast response may go to this address (RFC 6762, section 11):
+ * Whether the shared interface may send a unicast response to this address
+ * (RFC 6762, section 11). It does not know where the query arrived, so:
  * loopback, link-local, or any address on a network one of the host's
  * interfaces is directly attached to. A querier elsewhere has to discard our
  * response anyway, so a private range alone (10/8, fc00::/7, ...) is not enough.
@@ -552,11 +553,11 @@ export class NetworkInterface extends EventEmitter {
   }
 
   /**
-   * Whether a packet from this address belongs to this interface. Sockets on
-   * the mDNS port receive the group's packets from every interface of the
-   * host, so a named interface keeps only those from its own networks.
+   * Whether an address belongs to this interface. Sockets on the mDNS port
+   * receive the group's packets from every interface of the host, so a named
+   * interface takes packets from, and answers to, only its own networks.
    */
-  private _isFromOwnNetwork(address: string) {
+  private _isOnOwnNetwork(address: string) {
     if (!this._named) return true
 
     if (isIPv4(address)) {
@@ -577,7 +578,7 @@ export class NetworkInterface extends EventEmitter {
     return zone === this._id || own.some((addr) => String(addr.scopeid) === zone)
   }
 
-  /** The IPv6 networks of a named interface, for origins that carry no zone. */
+  /** The IPv6 networks of a named interface, for addresses that carry no zone. */
   private _ownSubnets6(): Subnet6[] {
     if (!this._named) return []
 
@@ -604,7 +605,7 @@ export class NetworkInterface extends EventEmitter {
     //     // [debug.verbose]: Incoming message on interface ${this._id} from ${origin.address}:${origin.port} \n\n${hex.view(msg)}\n\n
     // }
 
-    if (!this._isFromOwnNetwork(origin.address)) return
+    if (!this._isOnOwnNetwork(origin.address)) return
 
     const packet = this.createPacket(msg, origin)
 
@@ -678,7 +679,11 @@ export class NetworkInterface extends EventEmitter {
       return
     }
 
-    if (destination && !isLocal(destination.address)) {
+    const onLink =
+      !destination ||
+      (this._named ? this._isOnOwnNetwork(destination.address) : isLocal(destination.address))
+
+    if (!onLink) {
       //console.error(`[debug]: Destination ${destination.address} not on a local network, not sending`);
       callback?.()
       return
