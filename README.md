@@ -111,13 +111,11 @@ npm test           # also runs the sanity tests, which advertise and browse on y
 Pull requests are welcome. Their titles follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`fix: ...`, `feat: ...`), since release-please turns them into the release notes and the next version.
 
-## Thanks
+## Acknowledgements
 
-This library would not exist without [Astronaut Labs](https://astronautlabs.com/), who wrote and published
-[`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns) as part of their broadcast suite and released it under
-the MIT license. Thank you to them and to everyone who contributed to it. The original license and copyright stay with
-this code.
+This library is based on [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns), written by
+[Astronaut Labs](https://astronautlabs.com/) as part of their broadcast suite. It builds on
+[`dnssd.js`](https://gitlab.com/gravitysoftware/dnssd.js) by Sterling DeMille and Thomas Silvestre of
+Gravity Software, which in turn is based on [`mdns`](https://github.com/agnat/node_mdns) by David Siegel.
 
-Their work in turn builds on [Gravity Software's `dnssd.js`](https://gitlab.com/gravitysoftware/dnssd.js) by Sterling
-DeMille and Thomas Silvestre, which itself is based on [David Siegel's `mdns`](https://github.com/agnat/node_mdns).
-Thanks to all of them.
+We thank all authors and contributors. The code remains under the MIT license with its original copyright.
