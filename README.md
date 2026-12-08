@@ -89,15 +89,15 @@ const { answer, related } = await MulticastDNS.query<SRVRecord>(
 
 `Advertisement` and `Browser` throw a `ValidationError` for input that breaks these rules.
 
-| Input                  | Rule                                                                   |
-| ---------------------- | ---------------------------------------------------------------------- |
-| Service type           | `_name._tcp` or `_name._udp`                                           |
-| Service name           | `_`, then letters, digits and single hyphens, with at least one letter |
-| Instance and host name | at most 63 bytes, no control characters                                |
-| Port                   | 1 to 65535                                                             |
-| TXT key                | printable ASCII without `=`, unique regardless of case                 |
-| TXT value              | string, number, boolean or Buffer                                      |
-| TXT size               | at most 255 bytes per entry and 1300 bytes in total                    |
+| Input                  | Rule                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| Service type           | `_name._tcp` or `_name._udp`                                                                        |
+| Service name           | `_`, then up to 15 letters, digits and single hyphens, at least one letter, no hyphen at either end |
+| Instance and host name | at most 63 bytes, no control characters                                                             |
+| Port                   | 1 to 65535                                                                                          |
+| TXT key                | printable ASCII without `=`, unique regardless of case                                              |
+| TXT value              | string, number, boolean or Buffer                                                                   |
+| TXT size               | at most 255 bytes per entry and 1300 bytes in total                                                 |
 
 ## Development
 
