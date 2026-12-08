@@ -40,6 +40,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._related = {} // record.namehash: Set() of record hashes
     this._insertionTime = {} // record.hash: Date.now()
     this._timerContainers = {} // record.hash: new TimerContainer()
+    this._fromThisHost = new Set() // record.hash of records last heard from this host
 
     this.size = 0
     if (records) this.addEach(records)
@@ -50,13 +51,15 @@ export class ExpiringRecordCollection extends EventEmitter {
   private _related: Record<string, Set<string>>
   private _insertionTime: Record<string, number>
   private _timerContainers: Record<string, TimerContainer>
+  private _fromThisHost: Set<string>
   size = 0
 
   /**
    * Adds record. Re-added records refresh TTL expiration timers.
    * @param {ResourceRecord} record
+   * @param fromThisHost - heard from this host: Avahi, Bonjour or our own copy
    */
-  add(record: ResourceRecord) {
+  add(record: ResourceRecord, fromThisHost = false) {
     const id = record.hash
     const group = record.namehash
 
@@ -79,6 +82,9 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._related[group].add(id)
     this._insertionTime[id] = Date.now()
     this._timerContainers[id] = new TimerContainer()
+
+    if (fromThisHost) this._fromThisHost.add(id)
+    else this._fromThisHost.delete(id)
 
     // do reissue/expired timers
     this._schedule(record)
@@ -140,6 +146,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     delete this._records[id]
     delete this._insertionTime[id]
     delete this._timerContainers[id]
+    this._fromThisHost.delete(id)
 
     if (this._related[group]) this._related[group].delete(id)
 
@@ -163,6 +170,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._related = {}
     this._insertionTime = {}
     this._timerContainers = {}
+    this._fromThisHost.clear()
   }
 
   /**
@@ -210,8 +218,8 @@ export class ExpiringRecordCollection extends EventEmitter {
 
   /**
    * Checks if collection contains any other records with the same name, type,
-   * and class but different rdata. Non-unique records always return false & a
-   * record can't conflict with itself
+   * and class but different rdata, heard from another host. Non-unique records
+   * always return false & a record can't conflict with itself
    *
    * @param  {ResourceRecord} record
    * @return {boolean}
@@ -219,8 +227,11 @@ export class ExpiringRecordCollection extends EventEmitter {
   hasConflictWith(record: ResourceRecord) {
     if (!record.isUnique) return false
 
-    return !!this._getRelatedRecords(record.namehash).filter((related) => !related.equals(record))
-      .length
+    // Avahi or Bonjour on this host answer for the same host name, and our own
+    // multicast comes back to us: neither is another device claiming the name.
+    return this._getRelatedRecords(record.namehash).some(
+      (related) => !related.equals(record) && !this._fromThisHost.has(related.hash)
+    )
   }
 
   /**

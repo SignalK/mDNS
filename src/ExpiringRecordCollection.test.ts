@@ -265,6 +265,26 @@ describe('ExpiringRecordCollection', function () {
       const collection = new ExpiringRecordCollection([SRV_1])
       expect(collection.hasConflictWith(PTR)).to.be.false
     })
+
+    it('should not count a conflicting record heard from this host', function () {
+      const collection = new ExpiringRecordCollection()
+      collection.add(SRV_1, true)
+      expect(collection.hasConflictWith(SRV_2)).to.be.false
+    })
+
+    it('should count it once another host sends it too', function () {
+      const collection = new ExpiringRecordCollection()
+      collection.add(SRV_1, true)
+      collection.add(SRV_1)
+      expect(collection.hasConflictWith(SRV_2)).to.be.true
+    })
+
+    it('should count a record from another host beside one from this host', function () {
+      const collection = new ExpiringRecordCollection()
+      collection.add(SRV_1, true)
+      collection.add(new SRVRecord({ name: 'SRV', target: 'third', ttl: 10 }))
+      expect(collection.hasConflictWith(SRV_2)).to.be.true
+    })
   })
 
   describe('#_getRelatedRecords()', function () {
