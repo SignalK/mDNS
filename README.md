@@ -3,19 +3,20 @@
 [![npm](https://img.shields.io/npm/v/@signalk/mdns)](https://npmjs.com/package/@signalk/mdns)
 [![CI](https://github.com/SignalK/mdns/actions/workflows/ci.yml/badge.svg)](https://github.com/SignalK/mdns/actions/workflows/ci.yml)
 
-> **[📜 IETF RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762)**  
-> Multicast DNS
+Multicast DNS ([RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762)) and DNS-Based Service Discovery
+([RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763)) in pure TypeScript, for any Node.js project.
 
-> **[📜 IETF RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763)**  
-> DNS-Based Service Discovery
+This is a maintained fork of [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns). We forked it because
+pull requests to the original went unattended and it appears to be unmaintained.
 
-Fully featured mDNS and DNS-SD implementation in TypeScript. Signal K maintains it as the mDNS library of
-[signalk-server](https://github.com/SignalK/signalk-server), which uses it to announce itself on the boat's network and
-to discover other Signal K servers. It has no native dependencies and works alongside OS-level
-implementations such as Avahi or Bonjour, as long as the platform lets several programs listen on the mDNS port
-(modern Linux, macOS and Windows do).
+[Signal K Server](https://github.com/SignalK/signalk-server) uses it to announce itself and to discover other
+servers, so it is optimised for small computers and changing networks. This library is not specific to Signal K,
+which makes it suitable for other applications as well.
 
-This package continues [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns); see [Thanks](#thanks).
+See the [release notes](https://github.com/SignalK/mdns/releases) for what has changed since the fork.
+
+It has no native dependencies and works alongside OS-level implementations such as Avahi or Bonjour, as long as the
+platform lets several programs listen on the mDNS port (modern Linux, macOS and Windows do).
 
 Requires Node.js 22.12 or newer.
 
@@ -25,79 +26,96 @@ npm install @signalk/mdns
 
 ## Usage
 
-Advertise an HTTP server on port 4321:
+The examples use `_signalk-ws._tcp`, the WebSocket service of a Signal K server. Any other DNS-SD service type works
+the same way.
+
+### Advertise a service
 
 ```ts
 import { Advertisement } from '@signalk/mdns'
 
-const ad = new Advertisement('_http._tcp', 4321).start()
+const ad = new Advertisement('_signalk-ws._tcp', 3000, {
+  name: 'endurance', // instance name, defaults to the host name
+  txt: { vname: 'Endurance', roles: 'master, main' }
+})
+ad.on('error', console.error).start()
+
+// Withdraw the advertisement on shutdown so that peers remove the service immediately
+process.once('SIGINT', () => ad.stop(false, () => process.exit()))
 ```
 
-Find all Google Cast compatible devices:
+### Discover services
+
+A `Browser` finds every instance of a service type and keeps reporting changes until it is stopped.
 
 ```ts
 import { Browser } from '@signalk/mdns'
 
-new Browser('_googlecast._tcp')
-  .on('serviceUp', (service) => console.log('Device up: ', service))
-  .on('serviceDown', (service) => console.log('Device down: ', service))
+new Browser('_signalk-ws._tcp')
+  .on('serviceUp', (service) =>
+    console.log('up', service.name, service.host, service.port, service.txt)
+  )
+  .on('serviceDown', (service) => console.log('down', service.name))
+  .on('error', console.error)
   .start()
 ```
 
-You can also use this library to query multicast DNS as you would unicast DNS using the `MulticastDNS` class.
+### Query a known name
+
+`MulticastDNS` asks once for records of a name you already know, and rejects if nothing answers in time.
 
 ```ts
 import { MulticastDNS } from '@signalk/mdns'
-let ipAddress: string = await MulticastDNS.A('myService._http._tcp')
+
+const { target, port } = await MulticastDNS.SRV('endurance._signalk-ws._tcp.local')
+const { txt } = await MulticastDNS.TXT('endurance._signalk-ws._tcp.local')
+const address = await MulticastDNS.A(target)
 ```
 
-You can also use `MulticastDNS.query()` to retrieve the records themselves.
+`MulticastDNS.query()` returns the records themselves, including those sent along with the answer.
 
 ```ts
 import { MulticastDNS, SRVRecord } from '@signalk/mdns'
 
-let { answer, related } = await MulticastDNS.query<SRVRecord>('myService._http._tcp', 'SRV')
-// answer: SRVRecord, related: ResourceRecord[]
+const { answer, related } = await MulticastDNS.query<SRVRecord>(
+  'endurance._signalk-ws._tcp.local',
+  'SRV'
+)
 ```
 
-## Validation
+## Input limits
 
-Service type names and TXT records have some specific restrictions.
+`Advertisement` and `Browser` throw a `ValidationError` for input that breaks these rules.
 
-Service names:
-
-- must start with an underscore _
-- less than 16 chars including the leading _
-- must start with a letter or digit
-- only letters / digits / hyphens (but not consecutively: --)
-
-TXT records:
-
-- Keys <= 9 chars
-- Keys must be ascii and can't use '='
-- Values must be a string, buffer, number, or boolean
-- Each key/value pair must be < 255 bytes
-- Total TXT object is < 1300 bytes
+| Input                  | Rule                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| Service type           | `_name._tcp` or `_name._udp`                                                                        |
+| Service name           | `_`, then up to 15 letters, digits and single hyphens, at least one letter, no hyphen at either end |
+| Instance and host name | at most 63 bytes, no control characters                                                             |
+| Port                   | 1 to 65535                                                                                          |
+| TXT key                | printable ASCII without `=`, unique regardless of case                                              |
+| TXT value              | string, number, boolean or Buffer                                                                   |
+| TXT size               | at most 255 bytes per entry and 1300 bytes in total                                                 |
 
 ## Development
 
 ```
 npm install
 npm run build      # compile to dist/
-npm run test:ci    # build and run the tests that need no real network
-npm test           # also runs the sanity tests, which advertise and browse on your network
+npm run test:ci    # build, typecheck and run the tests that need no real network
+npm test           # build and run all tests, including those that advertise and browse on your network
+npm run format     # apply Prettier and ESLint fixes
 ```
 
-Pull requests are welcome. Their titles follow [Conventional Commits](https://www.conventionalcommits.org/)
-(`fix: ...`, `feat: ...`), since release-please turns them into the release notes and the next version.
+Pull requests are welcome. CI runs `test:ci` and `ci-lint`. Pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/) (`fix: ...`, `feat: ...`), since they determine the release
+notes and the next version.
 
-## Thanks
+## Acknowledgements
 
-This library would not exist without [Astronaut Labs](https://astronautlabs.com/), who wrote and published
-[`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns) as part of their broadcast suite and released it under
-the MIT license. Thank you to them and to everyone who contributed to it. Signal K took it over to keep developing it
-for boats, and the original license and copyright stay with this code.
+This library is based on [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns), written by
+[Astronaut Labs](https://astronautlabs.com/) as part of their broadcast suite. It builds on
+[`dnssd.js`](https://gitlab.com/gravitysoftware/dnssd.js) by Sterling DeMille and Thomas Silvestre of
+Gravity Software, which in turn is based on [`mdns`](https://github.com/agnat/node_mdns) by David Siegel.
 
-Their work in turn builds on [Gravity Software's `dnssd.js`](https://gitlab.com/gravitysoftware/dnssd.js) by Sterling
-DeMille and Thomas Silvestre, which itself is based on [David Siegel's `mdns`](https://github.com/agnat/node_mdns).
-Thanks to all of them.
+We thank all authors and contributors. The code remains under the MIT license with its original copyright.
