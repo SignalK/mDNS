@@ -104,12 +104,14 @@ const { answer, related } = await MulticastDNS.query<SRVRecord>(
 ```
 npm install
 npm run build      # compile to dist/
-npm run test:ci    # build and run the tests that need no real network
-npm test           # also runs the sanity tests, which advertise and browse on your network
+npm run test:ci    # build, typecheck and run the tests that need no real network
+npm test           # build and run all tests, including those that advertise and browse on your network
+npm run format     # apply Prettier and ESLint fixes
 ```
 
-Pull requests are welcome. Their titles follow [Conventional Commits](https://www.conventionalcommits.org/)
-(`fix: ...`, `feat: ...`), since release-please turns them into the release notes and the next version.
+Pull requests are welcome. CI runs `test:ci` and `ci-lint`. Pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/) (`fix: ...`, `feat: ...`), since they determine the release
+notes and the next version.
 
 ## Acknowledgements
 
