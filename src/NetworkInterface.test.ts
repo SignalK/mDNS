@@ -701,6 +701,23 @@ describe('NetworkInterface', function () {
         .to.have.been.calledTwice.calledWith(unique)
         .calledWith(shared)
     })
+
+    it('should note which records came from this host', () => {
+      const networkInterface = new NetworkInterface()
+      const record = new TXTRecord({ name: 'TXT' })
+      sinon.spy(networkInterface.cache, 'add')
+
+      const own = new Packet(undefined, { address: '192.168.1.5', port: 5353 })
+      own.setAnswers([record])
+      networkInterface._addToCache(own)
+
+      const other = new Packet(undefined, { address: '192.168.1.77', port: 5353 })
+      other.setAnswers([record])
+      networkInterface._addToCache(other)
+
+      expect(networkInterface.cache.add).to.have.been.calledWith(record, true)
+      expect(networkInterface.cache.add).to.have.been.calledWith(record, false)
+    })
   })
 
   describe('#_onMessage()', function () {

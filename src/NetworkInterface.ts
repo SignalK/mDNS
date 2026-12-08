@@ -669,10 +669,11 @@ export class NetworkInterface extends EventEmitter {
     // [debug]: Adding records to interface (${this._id}) cache
 
     const incomingRecords = [...packet.answers, ...packet.additionals]
+    const fromThisHost = packet.isLocal()
 
     incomingRecords.forEach((record) => {
       if (record.isUnique) this.cache.flushRelated(record)
-      this.cache.add(record)
+      this.cache.add(record, fromThisHost)
     })
   }
 
