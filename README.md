@@ -3,7 +3,8 @@
 [![npm](https://img.shields.io/npm/v/@signalk/mdns)](https://npmjs.com/package/@signalk/mdns)
 [![CI](https://github.com/SignalK/mdns/actions/workflows/ci.yml/badge.svg)](https://github.com/SignalK/mdns/actions/workflows/ci.yml)
 
-**mDNS and DNS-SD in pure TypeScript, for any Node.js project.**
+Multicast DNS ([RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762)) and DNS-Based Service Discovery
+([RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763)) in pure TypeScript, for any Node.js project.
 
 This is a maintained fork of [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns). We forked it because
 pull requests to the original went unattended and it appears to be unmaintained.
@@ -13,9 +14,6 @@ servers, so it is optimised for small computers and changing networks. This libr
 which makes it suitable for other applications as well.
 
 See the [release notes](https://github.com/SignalK/mdns/releases) for what has changed since the fork.
-
-It implements [RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762) (Multicast DNS) and
-[RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763) (DNS-Based Service Discovery).
 
 It has no native dependencies and works alongside OS-level implementations such as Avahi or Bonjour, as long as the
 platform lets several programs listen on the mDNS port (modern Linux, macOS and Windows do).
