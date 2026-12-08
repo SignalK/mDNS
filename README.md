@@ -3,19 +3,22 @@
 [![npm](https://img.shields.io/npm/v/@signalk/mdns)](https://npmjs.com/package/@signalk/mdns)
 [![CI](https://github.com/SignalK/mdns/actions/workflows/ci.yml/badge.svg)](https://github.com/SignalK/mdns/actions/workflows/ci.yml)
 
-> **[📜 IETF RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762)**  
-> Multicast DNS
+**mDNS and DNS-SD in pure TypeScript, for any Node.js project.**
 
-> **[📜 IETF RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763)**  
-> DNS-Based Service Discovery
+This is a maintained fork of [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns). We forked it because
+pull requests to the original went unattended and it appears to be unmaintained.
 
-Fully featured mDNS and DNS-SD implementation in TypeScript. Signal K maintains it as the mDNS library of
-[signalk-server](https://github.com/SignalK/signalk-server), which uses it to announce itself on the boat's network and
-to discover other Signal K servers. It has no native dependencies and works alongside OS-level
-implementations such as Avahi or Bonjour, as long as the platform lets several programs listen on the mDNS port
-(modern Linux, macOS and Windows do).
+[Signal K Server](https://github.com/SignalK/signalk-server) uses it to announce itself and to discover other
+servers, so it is optimised for small computers and changing networks. This library is not specific to Signal K,
+which makes it suitable for other applications as well.
 
-This package continues [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns); see [Thanks](#thanks).
+See the [release notes](https://github.com/SignalK/mdns/releases) for what has changed since the fork.
+
+It implements [RFC 6762](https://datatracker.ietf.org/doc/html/rfc6762) (Multicast DNS) and
+[RFC 6763](https://datatracker.ietf.org/doc/html/rfc6763) (DNS-Based Service Discovery).
+
+It has no native dependencies and works alongside OS-level implementations such as Avahi or Bonjour, as long as the
+platform lets several programs listen on the mDNS port (modern Linux, macOS and Windows do).
 
 Requires Node.js 22.12 or newer.
 
@@ -67,13 +70,13 @@ Service type names and TXT records have some specific restrictions.
 Service names:
 
 - must start with an underscore _
-- less than 16 chars including the leading _
-- must start with a letter or digit
+- must continue with a letter or digit
+- need at least one letter
 - only letters / digits / hyphens (but not consecutively: --)
 
 TXT records:
 
-- Keys <= 9 chars
+- Keys must not be empty
 - Keys must be ascii and can't use '='
 - Values must be a string, buffer, number, or boolean
 - Each key/value pair must be < 255 bytes
@@ -95,8 +98,8 @@ Pull requests are welcome. Their titles follow [Conventional Commits](https://ww
 
 This library would not exist without [Astronaut Labs](https://astronautlabs.com/), who wrote and published
 [`@astronautlabs/mdns`](https://github.com/astronautlabs/mdns) as part of their broadcast suite and released it under
-the MIT license. Thank you to them and to everyone who contributed to it. Signal K took it over to keep developing it
-for boats, and the original license and copyright stay with this code.
+the MIT license. Thank you to them and to everyone who contributed to it. The original license and copyright stay with
+this code.
 
 Their work in turn builds on [Gravity Software's `dnssd.js`](https://gitlab.com/gravitysoftware/dnssd.js) by Sterling
 DeMille and Thomas Silvestre, which itself is based on [David Siegel's `mdns`](https://github.com/agnat/node_mdns).
