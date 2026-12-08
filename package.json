@@ -12,13 +12,17 @@
     "zeroconf"
   ],
   "author": {
-    "name": "Astronaut Labs, LLC.",
-    "url": "https://astronautlabs.com/"
+    "name": "Signal K contributors",
+    "url": "https://signalk.org/"
   },
   "bugs": {
     "url": "https://github.com/SignalK/mdns/issues"
   },
   "contributors": [
+    {
+      "name": "Astronaut Labs, LLC.",
+      "url": "https://astronautlabs.com/"
+    },
     {
       "name": "Sterling DeMille",
       "email": "sterlingdemille+npm@gmail.com",
