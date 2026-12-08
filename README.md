@@ -28,59 +28,76 @@ npm install @signalk/mdns
 
 ## Usage
 
-Advertise an HTTP server on port 4321:
+The examples use `_signalk-ws._tcp`, the WebSocket service of a Signal K server. Any other DNS-SD service type works
+the same way.
+
+### Advertise a service
 
 ```ts
 import { Advertisement } from '@signalk/mdns'
 
-const ad = new Advertisement('_http._tcp', 4321).start()
+const ad = new Advertisement('_signalk-ws._tcp', 3000, {
+  name: 'endurance', // instance name, defaults to the host name
+  txt: { vname: 'Endurance', roles: 'master, main' }
+})
+ad.on('error', console.error).start()
+
+// Withdraw the advertisement on shutdown so that peers remove the service immediately
+process.once('SIGINT', () => ad.stop(false, () => process.exit()))
 ```
 
-Find all Google Cast compatible devices:
+### Discover services
+
+A `Browser` finds every instance of a service type and keeps reporting changes until it is stopped.
 
 ```ts
 import { Browser } from '@signalk/mdns'
 
-new Browser('_googlecast._tcp')
-  .on('serviceUp', (service) => console.log('Device up: ', service))
-  .on('serviceDown', (service) => console.log('Device down: ', service))
+new Browser('_signalk-ws._tcp')
+  .on('serviceUp', (service) =>
+    console.log('up', service.name, service.host, service.port, service.txt)
+  )
+  .on('serviceDown', (service) => console.log('down', service.name))
+  .on('error', console.error)
   .start()
 ```
 
-You can also use this library to query multicast DNS as you would unicast DNS using the `MulticastDNS` class.
+### Query a known name
+
+`MulticastDNS` asks once for records of a name you already know, and rejects if nothing answers in time.
 
 ```ts
 import { MulticastDNS } from '@signalk/mdns'
-let ipAddress: string = await MulticastDNS.A('myService._http._tcp')
+
+const { target, port } = await MulticastDNS.SRV('endurance._signalk-ws._tcp.local')
+const { txt } = await MulticastDNS.TXT('endurance._signalk-ws._tcp.local')
+const address = await MulticastDNS.A(target)
 ```
 
-You can also use `MulticastDNS.query()` to retrieve the records themselves.
+`MulticastDNS.query()` returns the records themselves, including those sent along with the answer.
 
 ```ts
 import { MulticastDNS, SRVRecord } from '@signalk/mdns'
 
-let { answer, related } = await MulticastDNS.query<SRVRecord>('myService._http._tcp', 'SRV')
-// answer: SRVRecord, related: ResourceRecord[]
+const { answer, related } = await MulticastDNS.query<SRVRecord>(
+  'endurance._signalk-ws._tcp.local',
+  'SRV'
+)
 ```
 
-## Validation
+## Input limits
 
-Service type names and TXT records have some specific restrictions.
+`Advertisement` and `Browser` throw a `ValidationError` for input that breaks these rules.
 
-Service names:
-
-- must start with an underscore _
-- must continue with a letter or digit
-- need at least one letter
-- only letters / digits / hyphens (but not consecutively: --)
-
-TXT records:
-
-- Keys must not be empty
-- Keys must be ascii and can't use '='
-- Values must be a string, buffer, number, or boolean
-- Each key/value pair must be < 255 bytes
-- Total TXT object is < 1300 bytes
+| Input                  | Rule                                                                   |
+| ---------------------- | ---------------------------------------------------------------------- |
+| Service type           | `_name._tcp` or `_name._udp`                                           |
+| Service name           | `_`, then letters, digits and single hyphens, with at least one letter |
+| Instance and host name | at most 63 bytes, no control characters                                |
+| Port                   | 1 to 65535                                                             |
+| TXT key                | printable ASCII without `=`, unique regardless of case                 |
+| TXT value              | string, number, boolean or Buffer                                      |
+| TXT size               | at most 255 bytes per entry and 1300 bytes in total                    |
 
 ## Development
 
