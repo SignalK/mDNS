@@ -23,9 +23,8 @@ describe('validate: limits from the RFCs', function () {
       accepts(() => validate.serviceName(`_${chars(15)}`))
     })
 
-    // RFC 6335 forbids more than 15, but services in the wild exceed it
-    it('tolerates more than 15 characters', function () {
-      accepts(() => validate.serviceName(`_${chars(16)}`))
+    it('rejects more than 15 characters', function () {
+      rejects(() => validate.serviceName(`_${chars(16)}`))
     })
 
     it('rejects a lone underscore', function () {

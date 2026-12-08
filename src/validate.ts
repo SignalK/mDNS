@@ -38,8 +38,7 @@ export function serviceName(str: unknown) {
 
   // 15 bytes not including the leading underscore
   if (Buffer.byteLength(str) > 16) {
-    // throw new ValidationError("Service '%s' is > 15 bytes", str);
-    debug(`Service '${str}' is > 15 bytes`)
+    throw new ValidationError(`Service '${str}' is longer than 15 characters`)
   }
 
   if (!/^_[A-Za-z0-9]/.test(str) || !/[A-Za-z0-9]$/.test(str)) {

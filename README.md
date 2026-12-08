@@ -67,7 +67,7 @@ Service type names and TXT records have some specific restrictions.
 Service names:
 
 - must start with an underscore _
-- less than 16 chars including the leading _
+- at most 15 chars after the leading _
 - must start with a letter or digit
 - only letters / digits / hyphens (but not consecutively: --)
 

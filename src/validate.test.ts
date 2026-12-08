@@ -33,10 +33,6 @@ describe('validate', function () {
       expect(() => validate.serviceName('name')).to.throw()
     })
 
-    // it.skip('should throw if input is >16 bytes', function() {
-    //   expect(() => validate.serviceName('_0123456789abcdef')).to.throw();
-    // });
-
     it('should throw if input start or ends with ![A-Za-z0-9]', function () {
       expect(() => validate.serviceName('__Abc')).to.throw()
       expect(() => validate.serviceName('_Abc_')).to.throw()
