@@ -179,6 +179,10 @@ export class NetworkInterface extends EventEmitter {
   private _subnets: Subnet[] = []
   private _subnets6: Subnet6[] = []
   private _addressSnapshot = ''
+  // Sockets of a named interface that are not tied to it: the interface has
+  // no address in their family, or tying failed. Their multicast would leave
+  // through the host's default interface, carrying this interface's records.
+  private _unpinned = new WeakSet<dgram.Socket>()
   private _networkHandler = () => this._onNetworkChange()
   cache: ExpiringRecordCollection
   private _history: ExpiringRecordCollection
@@ -444,13 +448,16 @@ export class NetworkInterface extends EventEmitter {
       return
     }
 
+    let pinned = false
     if (this._multicastAddr) {
       try {
         socket.setMulticastInterface(this._multicastAddr)
+        pinned = true
       } catch (err) {
         debug(`Could not send from ${this._multicastAddr}: ${String(err)}`)
       }
     }
+    this._setPinned(socket, pinned)
 
     const own = this._multicastAddr ? [this._multicastAddr] : []
     const addresses = this._named
@@ -488,13 +495,16 @@ export class NetworkInterface extends EventEmitter {
       return addr ? [scopeOf(name, addr)] : []
     })
 
+    let pinned = false
     if (this._named && scopes[0]) {
       try {
         socket.setMulticastInterface(`::%${scopes[0]}`)
+        pinned = true
       } catch (err) {
         debug(`Could not send IPv6 from ${this._id}: ${String(err)}`)
       }
     }
+    this._setPinned(socket, pinned)
 
     scopes.forEach((scope) => {
       try {
@@ -505,6 +515,15 @@ export class NetworkInterface extends EventEmitter {
         }
       }
     })
+  }
+
+  /**
+   * A named interface multicasts only from sockets tied to it. The shared
+   * interface has no own interface and uses the host's default for both.
+   */
+  private _setPinned(socket: dgram.Socket, pinned: boolean) {
+    if (pinned || !this._named) this._unpinned.delete(socket)
+    else this._unpinned.add(socket)
   }
 
   /** The addresses this interface answers for, compared to notice a change. */
@@ -689,21 +708,22 @@ export class NetworkInterface extends EventEmitter {
       return
     }
 
-    if (packet.isAnswer() && !destination) {
-      //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
-      this._history.addEach([...packet.answers, ...packet.additionals])
-    }
-
-    // don't try to send to IPv4 on an IPv6 socket & vice versa
+    // don't try to send to IPv4 on an IPv6 socket & vice versa, and multicast
+    // only from sockets tied to this interface
     const sockets = this._sockets.filter((socket) => {
-      const family = socket.address().family
-      return !destination || (family === 'IPv4') === isIPv4(destination.address)
+      if (!destination) return !this._unpinned.has(socket)
+      return (socket.address().family === 'IPv4') === isIPv4(destination.address)
     })
 
     // a callback waits for the sockets that send, not for the ones skipped
     if (!sockets.length) {
       callback?.()
       return
+    }
+
+    if (packet.isAnswer() && !destination) {
+      //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
+      this._history.addEach([...packet.answers, ...packet.additionals])
     }
 
     const done = callback && misc.after_n(callback, sockets.length)

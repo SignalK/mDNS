@@ -413,7 +413,7 @@ describe('NetworkInterface', function () {
   describe('over IPv6', function () {
     const stub = Platform.getNetworkInterfaces as sinon.SinonStub
     // IPv6 scopes are interface names, on Windows interface indexes
-    const SCOPE_IDS: Record<string, number> = { Ethernet: 11, 'Wi-Fi': 12, Tunnel: 13 }
+    const SCOPE_IDS: Record<string, number> = { Ethernet: 11, 'Wi-Fi': 12, Tunnel: 13, Hotspot: 14 }
     const scope = (name: string) => `::%${process.platform === 'win32' ? SCOPE_IDS[name] : name}`
     const withScope = (name: string, addrs: object[]) =>
       addrs.map((addr) => ({ ...addr, scopeid: SCOPE_IDS[name] }))
@@ -432,7 +432,10 @@ describe('NetworkInterface', function () {
       ]),
       Tunnel: withScope('Tunnel', [
         { address: 'fd00:aa::1', family: 'IPv6', netmask: 'ffff:ffff:ffff:ffff::', internal: false }
-      ])
+      ]),
+      Hotspot: [
+        { address: '192.168.4.1', family: 'IPv4', netmask: '255.255.255.0', internal: false }
+      ]
     }
 
     function sockets(v6Fails?: 'create' | 'bind') {
@@ -516,6 +519,128 @@ describe('NetworkInterface', function () {
     it('should be found by the name of an interface with only IPv6', () => {
       stub.returns(withIPv6)
       expect(NetworkInterface.get('Tunnel').id).to.equal('Tunnel')
+    })
+
+    describe('multicast from a named interface', () => {
+      const answer = () =>
+        new Packet().setAnswers([new TXTRecord({ name: 'TXT' })]).setResponseBit()
+
+      async function boundOn(name: string, address?: string) {
+        const { v4, v6, WithSockets } = sockets()
+        v4.send.yields()
+        v6.send.yields()
+        const networkInterface = new WithSockets(name, address)
+        await networkInterface.bind()
+        return { v4, v6, networkInterface }
+      }
+
+      it('should not send IPv6 multicast from an interface with only IPv4', async () => {
+        const { v4, v6, networkInterface } = await boundOn('Hotspot', '192.168.4.1')
+        const callback = sinon.spy()
+
+        networkInterface.send(answer(), undefined, callback)
+
+        expect(v6.setMulticastInterface).to.not.have.been.called
+        expect(v6.send).to.not.have.been.called
+        expect(v4.send).to.have.been.calledOnce
+        expect(callback).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should not send IPv4 multicast from an interface with only IPv6', async () => {
+        const { v4, v6, networkInterface } = await boundOn('Tunnel')
+
+        networkInterface.send(answer())
+
+        expect(v4.send).to.not.have.been.called
+        expect(v6.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should send on both families from an interface with both', async () => {
+        const { v4, v6, networkInterface } = await boundOn('Wi-Fi', '192.168.1.5')
+
+        networkInterface.send(answer())
+
+        expect(v4.send).to.have.been.calledOnce
+        expect(v6.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should not send from a socket it could not tie to the interface', async () => {
+        const { v4, v6, WithSockets } = sockets()
+        v4.send.yields()
+        v6.setMulticastInterface.throws(new Error('EADDRNOTAVAIL'))
+        const networkInterface = new WithSockets('Wi-Fi', '192.168.1.5')
+        await networkInterface.bind()
+
+        networkInterface.send(answer())
+
+        expect(v6.send).to.not.have.been.called
+        expect(v4.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should send IPv6 multicast once the interface has IPv6', async () => {
+        const { v6, networkInterface } = await boundOn('Hotspot', '192.168.4.1')
+
+        stub.returns({
+          ...withIPv6,
+          Hotspot: withScope('Hotspot', [
+            ...withIPv6.Hotspot,
+            {
+              address: 'fe80::4:1',
+              family: 'IPv6',
+              netmask: 'ffff:ffff:ffff:ffff::',
+              internal: false
+            }
+          ])
+        })
+        networkWatcher.check()
+        networkInterface.send(answer())
+
+        expect(v6.setMulticastInterface).to.have.been.calledWith(scope('Hotspot'))
+        expect(v6.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should stop sending IPv6 multicast once the interface lost IPv6', async () => {
+        const { v4, v6, networkInterface } = await boundOn('Wi-Fi', '192.168.1.5')
+
+        stub.returns({ ...withIPv6, 'Wi-Fi': [interfaceAddresses['Wi-Fi'][1]] })
+        networkWatcher.check()
+        networkInterface.send(answer())
+
+        expect(v6.send).to.not.have.been.called
+        expect(v4.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
+
+      it('should not count answers it sent nowhere as recently sent', async () => {
+        const { WithSockets } = sockets()
+        stub.returns({ ...withIPv6, Bare: [] })
+        const networkInterface = new WithSockets('Bare')
+        await networkInterface.bind()
+        const packet = answer()
+
+        networkInterface.send(packet)
+
+        expect(networkInterface.hasRecentlySent(packet.answers[0]!)).to.be.false
+        networkInterface.stop()
+      })
+
+      it('should still send unicast from a socket that is not tied', async () => {
+        const { v4, WithSockets } = sockets()
+        v4.send.yields()
+        v4.setMulticastInterface.throws(new Error('EADDRNOTAVAIL'))
+        const networkInterface = new WithSockets('Wi-Fi', '192.168.1.5')
+        await networkInterface.bind()
+
+        networkInterface.send(answer(), { address: '192.168.1.20', port: 5353 })
+
+        expect(v4.send).to.have.been.calledOnce
+        networkInterface.stop()
+      })
     })
 
     describe('on a named interface', () => {
