@@ -200,10 +200,7 @@ export function makeRawTXT(obj: TXTData): Record<string, true | Buffer | null> {
       }
 
       // false values were filtered out above
-      result[key] =
-        typeof value === 'string'
-          ? Buffer.alloc(value.length, value)
-          : (value as true | Buffer | null)
+      result[key] = typeof value === 'string' ? Buffer.from(value) : (value as true | Buffer | null)
     })
 
   return result
