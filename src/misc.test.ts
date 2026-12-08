@@ -161,6 +161,13 @@ describe('misc', function () {
       expect(misc.makeRawTXT(obj)).to.eql(expected)
     })
 
+    it('keeps all bytes of a non-ASCII string', function () {
+      const obj = { key: 'Sørlandet ⛵' }
+      const expected = { key: Buffer.from('Sørlandet ⛵') }
+
+      expect(misc.makeRawTXT(obj)).to.eql(expected)
+    })
+
     it('{key: false} => {}', function () {
       const obj = { key: false }
       const expected = {}
