@@ -38,11 +38,10 @@ export function serviceName(str: unknown) {
 
   // 15 bytes not including the leading underscore
   if (Buffer.byteLength(str) > 16) {
-    // throw new ValidationError("Service '%s' is > 15 bytes", str);
-    debug(`Service '${str}' is > 15 bytes`)
+    throw new ValidationError(`Service '${str}' is longer than 15 characters`)
   }
 
-  if (!/^_[A-Za-z0-9]/.test(str) || !/[A-Za-z0-9]*$/.test(str)) {
+  if (!/^_[A-Za-z0-9]/.test(str) || !/[A-Za-z0-9]$/.test(str)) {
     throw new ValidationError(`Service '${str}' must start and end with a letter or digit`)
   }
 
@@ -158,17 +157,15 @@ export function txt(obj: unknown) {
 
     // size limits
     if (typeof value !== 'boolean') {
-      size += Buffer.isBuffer(value) ? value.length : Buffer.byteLength(String(value))
-
       // add 1 for the '=' in 'key=value'
-      // add 1 for the length byte to be written before 'key=value'
-      size += 2
+      size += 1 + (Buffer.isBuffer(value) ? value.length : Buffer.byteLength(String(value)))
     }
 
-    sizeTotal += size
+    // RFC 6763 6.1: a length byte precedes each string of up to 255 bytes
+    sizeTotal += size + 1
 
     if (size > 255) {
-      throw new ValidationError('Each key/value in TXT must be < 255 bytes')
+      throw new ValidationError('Each key/value in TXT must be <= 255 bytes')
     }
 
     if (sizeTotal > 1300) {

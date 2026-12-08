@@ -33,10 +33,6 @@ describe('validate', function () {
       expect(() => validate.serviceName('name')).to.throw()
     })
 
-    // it.skip('should throw if input is >16 bytes', function() {
-    //   expect(() => validate.serviceName('_0123456789abcdef')).to.throw();
-    // });
-
     it('should throw if input start or ends with ![A-Za-z0-9]', function () {
       expect(() => validate.serviceName('__Abc')).to.throw()
       expect(() => validate.serviceName('_Abc_')).to.throw()
@@ -131,7 +127,7 @@ describe('validate', function () {
     })
 
     it('should throw if a key/value pair is > 255 bytes', function () {
-      expect(() => validate.txt({ key: Buffer.alloc(251) })).to.throw()
+      expect(() => validate.txt({ key: Buffer.alloc(252) })).to.throw()
     })
 
     it('should throw if txt is > 1300 bytes', function () {
