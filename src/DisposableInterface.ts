@@ -42,7 +42,11 @@ export class DisposableInterface extends NetworkInterface {
    */
   static create(name?: string): DisposableInterface {
     return name
-      ? new this(name, Platform.getNetworkInterfaces()[name] ?? [])
+      ? new this(
+          name,
+          // queries go over IPv4, and a link-local IPv6 address cannot be bound without its zone
+          (Platform.getNetworkInterfaces()[name] ?? []).filter((addr) => addr.family === 'IPv4')
+        )
       : new this('INADDR_ANY', [
           { address: '0.0.0.0', family: 'IPv4' }
           // {address: '::', family: 'IPv6'},

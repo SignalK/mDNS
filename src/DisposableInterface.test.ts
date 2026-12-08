@@ -64,11 +64,11 @@ describe('DisposableInterface', function () {
       expect((networkInterface as any)._addresses).to.eql([{ address: '0.0.0.0', family: 'IPv4' }])
     })
 
-    it('should return new interface from an interface name', function () {
+    it('should bind only the IPv4 addresses of a named interface', function () {
       const { networkInterface } = harness('Wi-Fi')
 
       expect(networkInterface).to.be.instanceof(RealDisposableInterface)
-      expect((networkInterface as any)._addresses).to.equal(wifi)
+      expect((networkInterface as any)._addresses).to.eql([IPv4])
     })
   })
 
