@@ -127,6 +127,8 @@ describe('validate: limits from the RFCs', function () {
       f: chars(last)
     })
 
+    // Stricter than the RFC on purpose: 6.2 only calls records above 1300 bytes
+    // "NOT RECOMMENDED", but they no longer fit into a single Ethernet packet
     it('accepts a record of 1300 bytes and rejects 1301', function () {
       accepts(() => validate.txt(entries(17)))
       rejects(() => validate.txt(entries(18)))
