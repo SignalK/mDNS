@@ -6,6 +6,8 @@ import sinon from 'sinon'
 import { DisposableInterface as RealDisposableInterface } from './DisposableInterface.js'
 import { SocketType, Socket } from 'dgram'
 import { Platform } from './Platform.js'
+import { Packet } from './Packet.js'
+import { ARecord } from './ResourceRecord.js'
 
 import * as Fake from './test-mocks.js'
 
@@ -68,6 +70,25 @@ describe('DisposableInterface', function () {
       expect(networkInterface).to.be.instanceof(RealDisposableInterface)
       expect((networkInterface as any)._addresses).to.equal(wifi)
     })
+  })
+
+  describe('replies', function () {
+    const reply = new Packet()
+    reply.header.QR = 1
+    reply.header.AA = 1
+    reply.setAnswers([new ARecord({ name: 'boatpi.local.', address: '192.168.1.9' })])
+
+    for (const name of [undefined, 'Wi-Fi']) {
+      it(`should pass on a reply received on ${name ?? 'INADDR_ANY'}`, function () {
+        const { networkInterface } = harness(name)
+        const onAnswer = sinon.spy()
+        networkInterface.on('answer', onAnswer)
+
+        networkInterface._onMessage(reply.toBuffer(), <any>{ address: '192.168.1.9', port: 5353 })
+
+        expect(onAnswer.calledOnce).to.be.true
+      })
+    }
   })
 
   describe('::isValidName()', function () {

@@ -17,7 +17,11 @@ import { Platform } from './Platform.js'
 export class DisposableInterface extends NetworkInterface {
   constructor(name: string, addresses: Address[]) {
     // [debug]: Creating new DisposableInterface on ${name}:;
-    super(name)
+    // A named interface drops packets from other networks, because sockets on
+    // the mDNS port hear every interface. This socket has a port of its own and
+    // only receives replies to its query, so it takes the name as an id only.
+    super()
+    this._id = name
 
     this._addresses = addresses
   }
