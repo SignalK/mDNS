@@ -899,6 +899,51 @@ describe('NetworkInterface', function () {
       })
     })
 
+    describe('on a named interface of a host with a second network', function () {
+      const stub = Platform.getNetworkInterfaces as sinon.SinonStub
+
+      beforeEach(() =>
+        stub.returns(<any>{
+          ...interfaceAddresses,
+          Lab: [{ address: '192.0.2.1', netmask: '255.255.255.0', family: 'IPv4', internal: false }]
+        })
+      )
+      afterEach(() => stub.returns(interfaceAddresses))
+
+      function sentTo(address: string, family: 'IPv4' | 'IPv6' = 'IPv4') {
+        const socket = Fake.Socket()
+        socket.address.returns(<any>{ family: 'IPv4' })
+        socket.send.yields()
+
+        const networkInterface = new NetworkInterface('Wi-Fi', '192.168.1.5')
+        ;(networkInterface as any)._joinGroup(socket)
+        socket.address.returns(<any>{ family })
+        ;(networkInterface as any)._sockets.push(socket)
+        ;(networkInterface as any)._isBound = true
+
+        const packet = new Packet()
+        packet.setQuestions([question])
+        networkInterface.send(packet, { address, port: 4321 }, callback)
+
+        expect(callback).to.have.been.called
+        return socket.send.called
+      }
+
+      it('should send to destinations on its own network', function () {
+        expect(sentTo('192.168.1.20')).to.be.true
+        expect(sentTo('169.254.7.7')).to.be.true
+      })
+
+      it('should not send to the network of another interface', function () {
+        expect(sentTo('192.0.2.77')).to.be.false
+      })
+
+      it('should not send to a link-local IPv6 host of another interface', function () {
+        expect(sentTo('fe80::1%Wi-Fi', 'IPv6')).to.be.true
+        expect(sentTo('fe80::1%Lab', 'IPv6')).to.be.false
+      })
+    })
+
     it('should send packet to given destination', function () {
       const { networkInterface, socket } = harness()
 
