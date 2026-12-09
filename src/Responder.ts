@@ -204,7 +204,7 @@ export class Responder extends StateMachine {
         this._timers.clear('timeout')
 
         // announce verified records to the network, unless probing finished
-        // early because they were already known
+        // early because a live answer has just carried the same records
         if (!skipAnnounce) this._sendAnnouncement(3)
 
         // emit last
@@ -443,8 +443,12 @@ export class Responder extends StateMachine {
   /**
    * Probes records on each interface, call onSuccess when all probes have
    * completed successfully or calls onFail as soon as one probes fails. Probes
-   * may finish early in some situations. If they do, onSuccess is called with
-   * `true` to indicate that.
+   * finish early when a live answer carries exactly our records. If they do,
+   * onSuccess is called with `true` to indicate that.
+   *
+   * The cache is not consulted (RFC 6762 8.1): it also holds our own records,
+   * which come back over the loopback, and records of hosts that may be gone.
+   * Only live answers decide whether probing succeeds or fails.
    */
   private _sendProbe(onSuccess: (finishedEarly: boolean) => void, onFail: () => void) {
     // [debug]: Sending probes for "${this._fullname}". (${this._id});
@@ -452,18 +456,6 @@ export class Responder extends StateMachine {
 
     // only unique records need to be probed
     const records = this._records.filter((record) => record.isUnique)
-
-    // finish early if exact copies are found in the cache
-    if (records.every((record) => this._interface.cache.has(record))) {
-      // [debug]: All records found in cache, skipping probe...;
-      return onSuccess(true)
-    }
-
-    // skip network trip if any conflicting records are found in cache
-    if (records.some((record) => this._interface.cache.hasConflictWith(record))) {
-      // [debug]: Conflict found in cache, renaming...;
-      return onFail()
-    }
 
     this.createProbe()
       .add(records)
