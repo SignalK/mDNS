@@ -13,6 +13,12 @@ import { NetworkPort } from './NetworkPort.js'
 
 const ONE_SECOND = 1000
 
+// Records already sent in a unicast response, per query. All responders on an
+// interface get the same Packet for a query, and several of them can own the
+// same record: every Advertisement has its own host name responder with the
+// host's A and AAAA records. Without this, each of them sends the same answer.
+const unicastAnswered = new WeakMap<Packet, RecordCollection<ResourceRecord>>()
+
 let counter = 0
 const uniqueId = () => `id#${++counter}`
 
@@ -333,6 +339,7 @@ export class UnicastResponse extends EventEmitter {
   _isDefensive = false
   _destination?: NetworkPort // will be filled in respondTo() before it is used in start()
   _isLegacy = false
+  _query?: Packet
   _headerID = 0
   _questions: QueryRecord[] = []
   _isStopped = false
@@ -365,6 +372,7 @@ export class UnicastResponse extends EventEmitter {
    */
   respondTo(packet: Packet) {
     this._destination = { address: packet.origin.address, port: packet.origin.port }
+    this._query = packet
 
     if (packet.isLegacy()) {
       // [debug]: preparing legacy response (${this._id});
@@ -382,20 +390,44 @@ export class UnicastResponse extends EventEmitter {
   }
 
   /**
-   * Sends response packet to destination. Stops when packet has been sent.
+   * Sends response packet to destination. Stops when packet has been sent, or
+   * when another response already sent all of its answers to the same query.
    * No delay for defensive or legacy responses.
    */
   start() {
-    const packet = this._makePacket()
     const delay = this._isDefensive || this._isLegacy ? 0 : this._delay
 
     this._timers.setLazy(() => {
-      // [debug]: Sending unicast response (${this._id});
+      if (!this._claimAnswers()) {
+        this.stop()
+        return
+      }
 
-      this._intf.send(packet, this._destination, () => this.stop())
+      // [debug]: Sending unicast response (${this._id});
+      this._intf.send(this._makePacket(), this._destination, () => this.stop())
     }, delay)
 
     return this
+  }
+
+  /**
+   * Drops the answers another response already sent to the same query, and
+   * marks the rest as sent.
+   *
+   * @return {boolean} - false if no answer is left to send
+   */
+  _claimAnswers() {
+    if (!this._query) return true
+
+    const sent = unicastAnswered.get(this._query) ?? new RecordCollection<ResourceRecord>()
+    unicastAnswered.set(this._query, sent)
+
+    const answers = this._answers.reject((record) => sent.has(record))
+    if (!answers.size) return false
+
+    sent.addEach(answers.toArray())
+    this._answers = answers
+    return true
   }
 
   /**
