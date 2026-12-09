@@ -224,10 +224,13 @@ export class Responder extends StateMachine {
         this._onAnswer(packet)
       },
 
-      // stop any active announcements / responses before announcing changes
+      // stop any active announcements / responses before announcing changes.
+      // RFC 6762 section 8.4: changed rdata gets the full announcing step again.
+      // A single packet that gets lost, or that arrives within a second of the
+      // old record, leaves the old rdata in caches for its whole TTL.
       update: () => {
         this._stopActives()
-        this._sendAnnouncement()
+        this._sendAnnouncement(3)
       },
 
       // stop any active announcements / responses before changing state
