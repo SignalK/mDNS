@@ -937,6 +937,20 @@ describe('Responder', () => {
       responder.stop()
     })
 
+    it('should announce record updates as often as the first announcement', () => {
+      const { responder, probe, response } = harness(records, bridgeable)
+
+      // put into responding state
+      responder.start()
+      probe.emit('complete')
+      response.repeat.resetHistory()
+
+      responder.updateEach(RType.TXT, () => {})
+
+      expect(response.repeat).to.have.been.calledOnceWith(3)
+      responder.stop()
+    })
+
     it('should answer probes', () => {
       const { responder, probe, networkInterface, response } = harness(records, bridgeable)
 
