@@ -863,6 +863,25 @@ describe('Responder', () => {
       responder.stop()
     })
 
+    it('should rename an instance with a dot as one label', () => {
+      const dotted = 'Dr\\. Möwe 2._http._tcp.local.'
+      const PTR = new PTRRecord({ name: service, PTRDName: dotted })
+      const SRV = new SRVRecord({ name: dotted, target: '1' })
+      const { responder, probe } = harness([PTR, SRV])
+      const rename = sinon.spy()
+      responder.on('rename', rename)
+
+      responder.start()
+      expect(responder._instance).to.equal('Dr. Möwe 2')
+
+      probe.emit('conflict')
+
+      expect(rename).to.have.been.calledOnceWith('Dr. Möwe 2 (2)')
+      expect(SRV.name).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
+      expect(PTR.PTRDName).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
+      responder.stop()
+    })
+
     it('should skip announcing if all probes end early', () => {
       const { responder, probe } = harness(records, bridgeable)
       const createMulticastResponse = sinon.spy(responder as any, 'createMulticastResponse')

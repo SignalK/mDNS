@@ -321,6 +321,32 @@ describe('BufferWrapper', function () {
     })
   })
 
+  describe('labels with dots or backslashes', function () {
+    function label(text: string) {
+      return Buffer.concat([Buffer.from([Buffer.byteLength(text)]), Buffer.from(text)])
+    }
+
+    // "Dr. Möwe 2" and "a\b" are single labels
+    const wire = Buffer.concat([
+      label('Dr. Möwe 2'),
+      label('a\\b'),
+      label('local'),
+      Buffer.alloc(1)
+    ])
+    const name = 'Dr\\. Möwe 2.a\\\\b.local.'
+
+    it('should write an escaped dot or backslash as part of its label', function () {
+      const wrapper = new BufferWrapper()
+      wrapper.writeFQDN(name)
+
+      expect(wrapper.unwrap().toString('hex')).to.equal(wire.toString('hex'))
+    })
+
+    it('should escape dots and backslashes inside a label when reading', function () {
+      expect(new BufferWrapper(wire).readFQDN()).to.equal(name)
+    })
+  })
+
   describe('#writeFQDN()', function () {
     it('should do basic name writes w/o compression pointers', function () {
       const wrapper = new BufferWrapper()

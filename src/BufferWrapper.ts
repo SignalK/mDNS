@@ -1,3 +1,5 @@
+import { escapeLabel, splitLabels, unescapeLabel } from './misc.js'
+
 // RFC 1035 3.1: a name, as length octets and labels with the root, is at most 255 octets
 const MAX_NAME_OCTETS = 255
 
@@ -191,6 +193,9 @@ export class BufferWrapper {
    * +---+------+-------------+
    *                       ^-- the "google.com." part can be found @ offset 34
    *
+   * A dot or backslash inside a label is escaped with a backslash, so the label
+   * "Dr. Möwe 2" reads as "Dr\. Möwe 2" (see misc.escapeLabel).
+   *
    * @return {string}
    */
   readFQDN() {
@@ -211,7 +216,7 @@ export class BufferWrapper {
       if (len < 0x40) {
         size += len + 1
         if (size > MAX_NAME_OCTETS) throw new Error('Name is longer than 255 octets')
-        labels.push(this.readString(len))
+        labels.push(escapeLabel(this.readString(len)))
         continue
       }
 
@@ -233,15 +238,15 @@ export class BufferWrapper {
 
   /**
    * Writes a fully qualified domain name
-   * Same rules as readFQDN above. Does compression.
+   * Same rules as readFQDN above. Does compression. Only dots that are not
+   * escaped separate labels.
    *
    * @param {string} name
    */
   writeFQDN(name: string) {
     // convert name into an array of buffers
-    const labels = name
-      .split('.')
-      .filter((s) => !!s)
+    const labels = splitLabels(name)
+      .map(unescapeLabel)
       .map((label) => {
         const len = Buffer.byteLength(label)
         const buf = Buffer.alloc(1 + len)

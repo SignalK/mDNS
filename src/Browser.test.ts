@@ -213,6 +213,17 @@ describe('Browser', function () {
       })
     })
 
+    it('should escape a dot in a subtype label', function () {
+      const { browser, query } = harness('_http._tcp,sub.type')
+
+      ;(browser as any)._startQuery()
+
+      expect(query.add).to.have.been.calledWithMatch({
+        name: 'sub\\.type._sub._http._tcp.local.',
+        qtype: 12
+      })
+    })
+
     it('should query for available service types', function () {
       const { browser, query } = harness('_services._dns-sd._udp')
 
@@ -344,6 +355,27 @@ describe('Browser', function () {
 
         // wait for promises to resolve first
         setTimeout(() => query.emit('answer', PTR), 10)
+      })
+    )
+
+    it(
+      'should emit an instance name with a dot unescaped',
+      withDone((done) => {
+        const { browser, query } = harness('_http._tcp', { resolve: false })
+        const dotted = new PTRRecord({
+          name: '_http._tcp.local.',
+          PTRDName: 'Dr\\. Möwe 2._http._tcp.local.'
+        })
+
+        browser
+          .on('serviceUp', (service: Service) => {
+            expect(service.name).to.equal('Dr. Möwe 2')
+            done()
+          })
+          .start()
+
+        // wait for promises to resolve first
+        setTimeout(() => query.emit('answer', dotted), 10)
       })
     )
 

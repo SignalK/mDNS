@@ -4,8 +4,39 @@ import * as util from 'node:util'
 // eslint-disable-next-line no-control-regex -- matches ANSI colour escapes
 const remove_colors_re = /\x1B\[([0-9]{1,2}(;[0-9]{1,2})?)?[m|K]/g
 
+/*
+ * Names are kept as strings in DNS presentation format: labels are joined with
+ * dots, and a dot or backslash inside a label is escaped with a backslash
+ * (RFC 6763 4.3). The instance "Dr. Möwe 2" of "_http._tcp.local." is
+ * "Dr\. Möwe 2._http._tcp.local.".
+ */
+
 /**
- * Makes a fully qualified domain name from dns labels
+ * Escapes the dots and backslashes in a label: "Dr. Möwe 2" -> "Dr\. Möwe 2"
+ */
+export function escapeLabel(label: string) {
+  return label.replace(/[.\\]/g, '\\$&')
+}
+
+/**
+ * Removes the escapes from a label: "Dr\. Möwe 2" -> "Dr. Möwe 2"
+ */
+export function unescapeLabel(label: string) {
+  return label.replace(/\\([\s\S])/g, '$1')
+}
+
+/**
+ * Splits a name on the dots that are not escaped. The labels stay escaped,
+ * empty labels (like the root) are dropped.
+ * "Dr\. Möwe 2._http._tcp.local." -> ["Dr\. Möwe 2", "_http", "_tcp", "local"]
+ */
+export function splitLabels(name: string) {
+  return name.match(/(?:[^.\\]|\\[\s\S]?)+/g) ?? []
+}
+
+/**
+ * Makes a fully qualified domain name from dns labels. The labels must
+ * already be escaped (see escapeLabel), and may be names of several labels.
  *
  * @param  {...string}
  * @return {string}
@@ -40,6 +71,7 @@ export function hostname() {
  * -                  _service . _protocol . domain .
  * - Single_Label_Host . local .
  *
+ * The instance and subtype come back unescaped, the domain stays escaped.
  * If name fails to parse as expected, it returns an empty obj.
  *
  * @param  {string}
@@ -54,28 +86,34 @@ export function parse(fullname: string) {
     instance?: string
   } = {}
 
+  const labels = splitLabels(fullname)
+
   // a full registration name, eg:
   // - '_http._tcp.local.'
-  // - 'Instance No. 1._http._tcp.local.'
+  // - 'Instance No\. 1._http._tcp.local.'
   // - 'SubTypeName._sub._http._tcp.local.'
-  if (!!~fullname.indexOf('._tcp.') || !!~fullname.indexOf('._udp.')) {
-    obj.protocol = ~fullname.indexOf('._tcp.') ? '_tcp' : '_udp'
+  // The protocol label always follows the service label, so a first label
+  // "_tcp" is an instance name.
+  const index = labels.findIndex((label, i) => i > 0 && (label === '_tcp' || label === '_udp'))
 
-    // [['Instance No', ' 1', '_http'], [local]]
-    const parts = fullname.split(obj.protocol).map((part) => part.split('.').filter((p) => !!p))
+  if (index > 0) {
+    obj.protocol = <'_tcp' | '_udp'>labels[index]
 
-    obj.tld = parts[1].join('.') // 'local'
-    obj.service = parts[0].pop() // '_http'
+    // ['Instance No\. 1'], '_http', '_tcp', ['local']
+    const front = labels.slice(0, index - 1)
 
-    if (parts[0].slice(-1)[0] === '_sub') {
-      obj.subtype = parts[0].slice(0, -1).join('.') // 'SubTypeName'
+    obj.tld = labels.slice(index + 1).join('.') // 'local'
+    obj.service = labels[index - 1] // '_http'
+
+    if (front[front.length - 1] === '_sub') {
+      obj.subtype = front.slice(0, -1).map(unescapeLabel).join('.') // 'SubTypeName'
     } else {
-      obj.instance = parts[0].join('.') // 'Instance No. 1'
+      obj.instance = front.map(unescapeLabel).join('.') // 'Instance No. 1'
     }
 
     // a 2 label domain name, eg: 'Machine.Name.local.'
-  } else if (fullname.match(/local$|local\.$/)) {
-    obj.instance = fullname.split('.local').shift() // Machine.Name
+  } else if (labels[labels.length - 1] === 'local') {
+    obj.instance = labels.slice(0, -1).map(unescapeLabel).join('.') // Machine.Name
     obj.tld = 'local'
   }
 

@@ -17,6 +17,28 @@ describe('misc', function () {
     })
   })
 
+  describe('.escapeLabel() / .unescapeLabel()', function () {
+    it('should escape dots and backslashes inside a label, and back', function () {
+      expect(misc.escapeLabel('Dr. Möwe 2')).to.equal('Dr\\. Möwe 2')
+      expect(misc.escapeLabel('a\\b')).to.equal('a\\\\b')
+      expect(misc.unescapeLabel('Dr\\. Möwe 2')).to.equal('Dr. Möwe 2')
+      expect(misc.unescapeLabel('a\\\\b')).to.equal('a\\b')
+    })
+  })
+
+  describe('.splitLabels()', function () {
+    it('should split only on dots that are not escaped', function () {
+      expect(misc.splitLabels('Dr\\. Möwe 2._http._tcp.local.')).to.eql([
+        'Dr\\. Möwe 2',
+        '_http',
+        '_tcp',
+        'local'
+      ])
+      // an escaped backslash, then a label separator
+      expect(misc.splitLabels('a\\\\.b')).to.eql(['a\\\\', 'b'])
+    })
+  })
+
   describe('.hostLabel()', function () {
     it('should keep only the first label', function () {
       expect(misc.hostLabel('boat')).to.equal('boat')
@@ -98,6 +120,34 @@ describe('misc', function () {
 
       expect(misc.parse(input_1)).to.eql(expected_1)
       expect(misc.parse(input_2)).to.eql(expected_2)
+    })
+
+    it('should unescape an instance or subtype with dots or backslashes', function () {
+      expect(misc.parse('Dr\\. Möwe 2._http._tcp.local.')).to.eql({
+        instance: 'Dr. Möwe 2',
+        service: '_http',
+        protocol: '_tcp',
+        tld: 'local'
+      })
+
+      expect(misc.parse('back\\\\slash._http._tcp.local.').instance).to.equal('back\\slash')
+      expect(misc.parse('sub\\.type._sub._http._tcp.local.').subtype).to.equal('sub.type')
+    })
+
+    it('should not take parts of an instance label for other labels', function () {
+      expect(misc.parse('x\\._sub._http._tcp.local.')).to.eql({
+        instance: 'x._sub',
+        service: '_http',
+        protocol: '_tcp',
+        tld: 'local'
+      })
+
+      expect(misc.parse('Radio_udp 1._http._udp.local.')).to.eql({
+        instance: 'Radio_udp 1',
+        service: '_http',
+        protocol: '_udp',
+        tld: 'local'
+      })
     })
 
     it("should return null if parse doesn't work", function () {
