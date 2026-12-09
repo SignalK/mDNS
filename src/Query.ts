@@ -145,6 +145,17 @@ export class Query extends EventEmitter {
     this._intf.on('answer', (this._onAnswerHandler = (packet: Packet) => this._onAnswer(packet)))
     this._intf.on('query', (this._onQueryHandler = (packet: Packet) => this._onQuery(packet)))
 
+    this._queueFirstQuery()
+
+    return this
+  }
+
+  /**
+   * Queues the first query of a series, on start and on restart. It waits a
+   * random 20-120 ms (RFC 6762 section 5.2), so hosts that start asking on the
+   * same event, like a network change, do not all ask at once.
+   */
+  private _queueFirstQuery() {
     // Prepare packet early to allow for duplicate question suppression
     this._queuedPacket = this._makePacket()
 
@@ -158,8 +169,6 @@ export class Query extends EventEmitter {
       },
       this._delay
     )
-
-    return this
   }
 
   private _onAnswerHandler?: (packet: Packet) => void
@@ -191,6 +200,10 @@ export class Query extends EventEmitter {
   /**
    * Resets the query. When waking from sleep the query should clear any known
    * answers and start asking for things again.
+   *
+   * Clearing the timers also clears the timeout. It starts again in full when
+   * the first query after the restart is sent, as after start(): the query
+   * gets its whole timeout to be answered on the new network.
    */
   _restart() {
     if (this._isStopped) return
@@ -206,7 +219,7 @@ export class Query extends EventEmitter {
     })
 
     this._next = ONE_SECOND
-    this._send()
+    this._queueFirstQuery()
   }
 
   /**
