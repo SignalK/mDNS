@@ -137,20 +137,37 @@ describe('MulticastResponse', () => {
   })
 
   describe('repeats, with the interface history', () => {
-    // An interface that records outgoing answers and additionals like the real
-    // one, so recently sent records are suppressed by time.
+    // An interface that records outgoing answers and additionals, and their
+    // sender, like the real one, so recently sent records are suppressed by time.
     function recordingInterface() {
       const history = new ExpiringRecordCollection([], 'history')
+      const sentBy = new Map<string, string | undefined>()
       const recording = Fake.NetworkInterface()
+
+      // what another response sending the packet does to the history
+      const sendOther = (packet: Packet) => {
+        const records = [...packet.answers, ...packet.additionals]
+        history.addEach(records)
+        records.forEach((record) => sentBy.set(record.hash, packet.sender))
+      }
+
       recording.send.callsFake((packet: Packet, _destination?: unknown, callback?: () => void) => {
-        history.addEach([...packet.answers, ...packet.additionals])
+        sendOther(packet)
         callback?.()
       })
       recording.hasRecentlySent.callsFake((record: ResourceRecord, range = 1) =>
         history.hasAddedWithin(record, range)
       )
-      recording.lastSentAt.callsFake((record: ResourceRecord) => history.addedAt(record))
-      return { recording, history }
+      recording.lastSentBy.callsFake((record: ResourceRecord) => sentBy.get(record.hash))
+      return { recording, sendOther }
+    }
+
+    const fromOther = (answers: ResourceRecord[], additionals: ResourceRecord[] = []) => {
+      const packet = new Packet().setResponseBit()
+      packet.setAnswers(answers)
+      packet.setAdditionals(additionals)
+      packet.sender = 'another response'
+      return packet
     }
 
     const sent = (recording: ReturnType<typeof Fake.NetworkInterface>) =>
@@ -167,13 +184,26 @@ describe('MulticastResponse', () => {
     })
 
     it('should leave out answers another response sent since', () => {
-      const { recording, history } = recordingInterface()
+      const { recording, sendOther } = recordingInterface()
       const TXT = new TXTRecord({ name: 'TXT' })
 
       new MulticastResponse(recording, offswitch).add(TXT).repeat(3).start()
       vi.advanceTimersByTime(500)
-      history.add(TXT) // another response sends it in between
+      sendOther(fromOther([TXT]))
       vi.advanceTimersByTime(2_500)
+
+      expect(sent(recording)).to.eql([1, 0, 1])
+    })
+
+    it('should leave out an answer another response sent in the same millisecond', () => {
+      const { recording, sendOther } = recordingInterface()
+      const A = new ARecord({ name: 'host.local.', address: '192.168.1.5' })
+
+      new MulticastResponse(recording, offswitch).add(A).repeat(3).start()
+      vi.advanceTimersByTime(0)
+      // a service response carrying the address record as an additional
+      sendOther(fromOther([new PTRRecord({ name: '_http._tcp.local.' })], [A]))
+      vi.advanceTimersByTime(3_000)
 
       expect(sent(recording)).to.eql([1, 0, 1])
     })

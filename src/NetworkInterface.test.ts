@@ -885,17 +885,6 @@ describe('NetworkInterface', function () {
     })
   })
 
-  describe('#lastSentAt()', function () {
-    it('should return when the record was last sent, if it was', () => {
-      const networkInterface = new NetworkInterface()
-      const SRV = new SRVRecord({ name: 'SRV' })
-
-      expect(networkInterface.lastSentAt(SRV)).to.be.undefined
-      ;(networkInterface as any)._history.add(SRV)
-      expect(networkInterface.lastSentAt(SRV)).to.equal(Date.now())
-    })
-  })
-
   describe('#hasRecentlySent()', function () {
     it('should be true if recently sent / false if not', () => {
       const networkInterface = new NetworkInterface()
@@ -1207,6 +1196,33 @@ describe('NetworkInterface', function () {
       networkInterface.send(packet, undefined, callback)
 
       expect(networkInterface.hasRecentlySent(answer)).to.be.true
+    })
+
+    it('should note which response sent an answer last', function () {
+      const { networkInterface } = harness()
+
+      expect(networkInterface.lastSentBy(answer)).to.be.undefined
+
+      const first = new Packet().setResponseBit().setAnswers([answer])
+      first.sender = 'one'
+      networkInterface.send(first, undefined, callback)
+      expect(networkInterface.lastSentBy(answer)).to.equal('one')
+
+      const second = new Packet().setResponseBit().setAnswers([answer])
+      second.sender = 'two'
+      networkInterface.send(second, undefined, callback)
+      expect(networkInterface.lastSentBy(answer)).to.equal('two')
+    })
+
+    it('should keep the sender when it splits a packet on EMSGSIZE', () => {
+      const { networkInterface, socket } = harness()
+      socket.send.onFirstCall().yields(Object.assign(new Error(), { code: 'EMSGSIZE' }))
+
+      const packet = new Packet().setResponseBit().setAnswers([answer])
+      packet.sender = 'one'
+      networkInterface.send(packet)
+
+      expect(networkInterface.lastSentBy(answer)).to.equal('one')
     })
 
     it('should split packet and resend on EMSGSIZE', () => {

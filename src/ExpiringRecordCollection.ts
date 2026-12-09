@@ -112,14 +112,6 @@ export class ExpiringRecordCollection extends EventEmitter {
   }
 
   /**
-   * When the record was last added, in milliseconds since the epoch, or
-   * undefined if it is not in the collection.
-   */
-  addedAt(record: ResourceRecord): number | undefined {
-    return this._insertionTime[record.hash]
-  }
-
-  /**
    * Returns a *clone* of originally added record that matches requested record.
    * The clone's TTL is reduced to the current TTL. A clone is used so the
    * original record's TTL isn't modified.
