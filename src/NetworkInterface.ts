@@ -12,6 +12,7 @@ import { debug } from './log.js'
 import { NetworkPort } from './NetworkPort.js'
 import { networkWatcher } from './NetworkWatcher.js'
 import { ResourceRecord } from './ResourceRecord.js'
+import { RecordCollection } from './RecordCollection.js'
 
 const MDNS_PORT = 5353
 const MDNS_ADDRESS = { IPv4: '224.0.0.251', IPv6: 'FF02::FB' }
@@ -130,6 +131,32 @@ function scopeOf(name: string, addr: os.NetworkInterfaceInfo) {
 
 function isExternalIPv6({ family, internal }: os.NetworkInterfaceInfo) {
   return family === 'IPv6' && !internal
+}
+
+/**
+ * The host interface whose network an address is on: the one a scoped IPv6
+ * address names, otherwise the first with a subnet that holds the address.
+ * Undefined when the address is on none of the host's networks.
+ */
+function networkOf(address: string) {
+  const interfaces = Platform.getNetworkInterfaces()
+  const zone = zoneOf(address)
+  const ipv4 = isIPv4(address)
+
+  return Object.keys(interfaces).find((name) =>
+    (interfaces[name] ?? []).some((addr) => {
+      if (zone !== undefined) return name === zone || String(addr.scopeid) === zone
+      if (!addr.netmask || (addr.family === 'IPv4') !== ipv4) return false
+
+      if (ipv4) {
+        const subnet = { network: ipv4ToInt(addr.address), mask: ipv4ToInt(addr.netmask) }
+        return inSubnet(ipv4ToInt(address), subnet)
+      }
+
+      const mask = ipv6ToBigInt(addr.netmask)
+      return (ipv6ToBigInt(address) & mask) === (ipv6ToBigInt(addr.address) & mask)
+    })
+  )
 }
 
 function findInterfaceName(address: string) {
@@ -653,6 +680,7 @@ export class NetworkInterface extends EventEmitter {
     }
 
     if (packet.isQuery()) {
+      this._observeQuery(packet)
       this.emit('query', packet)
     }
   }
@@ -670,11 +698,48 @@ export class NetworkInterface extends EventEmitter {
 
     const incomingRecords = [...packet.answers, ...packet.additionals]
     const fromThisHost = packet.isLocal()
+    const network = fromThisHost ? undefined : this._networkOf(packet.origin.address)
 
     incomingRecords.forEach((record) => {
       if (record.isUnique) this.cache.flushRelated(record)
-      this.cache.add(record, fromThisHost)
+      this.cache.add(record, fromThisHost, network)
     })
+  }
+
+  /**
+   * Passive Observation Of Failures (RFC 6762, section 10.5): tells the cache
+   * which of its records another host's query should get in a multicast
+   * answer, so it can flush those whose owner stays silent.
+   */
+  private _observeQuery(packet: Packet) {
+    // Legacy queries and QU questions may be answered by unicast, which this
+    // host does not see. The known answers of a truncated query go on in more
+    // packets (section 7.2) that may be lost, so what they suppress is unsure.
+    if (packet.isLegacy() || packet.header.TC) return
+
+    const knownAnswers = new RecordCollection(packet.answers)
+    const expected = packet.questions
+      .filter((question) => !question.QU)
+      .flatMap((question) => this.cache.expectedAnswers(question, knownAnswers))
+      // records this interface multicast are ours: we answer for them
+      .filter((record) => !this._history.has(record))
+
+    // our own queries come back to us, but say nothing about other hosts
+    if (!expected.length || packet.isLocal()) return
+
+    const network = this._networkOf(packet.origin.address)
+    if (network === undefined) return
+
+    expected.forEach((record) => this.cache.expectAnswer(record, network))
+  }
+
+  /**
+   * The network a packet came from. A named interface takes packets from its
+   * own networks only; the shared one from every network of the host, and a
+   * query there is heard only by the hosts on its own network.
+   */
+  private _networkOf(address: string) {
+    return this._named ? this._id : networkOf(address)
   }
 
   hasRecentlySent(record: ResourceRecord, range = 1) {

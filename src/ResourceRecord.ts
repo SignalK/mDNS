@@ -216,6 +216,16 @@ export abstract class ResourceRecord {
   }
 
   /**
+   * The length of the record's rdata in bytes, without name compression.
+   */
+  rdataLength() {
+    const rdata = new BufferWrapper()
+    this._writeRData(rdata)
+
+    return rdata.tell()
+  }
+
+  /**
    * Test if a record matches some properties. String values are compared
    * case insensitively.
    *

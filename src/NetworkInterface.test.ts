@@ -885,6 +885,262 @@ describe('NetworkInterface', function () {
     })
   })
 
+  describe('passive observation of failures (RFC 6762, 10.5)', function () {
+    const stub = Platform.getNetworkInterfaces as sinon.SinonStub
+
+    // this host is 192.168.1.5 on Wi-Fi and 10.0.0.5 on a second network
+    const twoNetworks = {
+      'Wi-Fi': [
+        { address: '192.168.1.5', family: 'IPv4', netmask: '255.255.255.0', internal: false },
+        {
+          address: 'fe80::5',
+          family: 'IPv6',
+          netmask: 'ffff:ffff:ffff:ffff::',
+          scopeid: 12,
+          internal: false
+        }
+      ],
+      eth1: [{ address: '10.0.0.5', family: 'IPv4', netmask: '255.255.255.0', internal: false }]
+    }
+
+    beforeEach(() => stub.returns(twoNetworks))
+    afterEach(() => stub.returns(interfaceAddresses))
+
+    const OWNER = '192.168.1.20'
+    const QUERIER = '192.168.1.30'
+    // 120s TTL: a known answer needs at least 60s left to suppress it
+    const printer = new SRVRecord({ name: 'Printer._ipp._tcp.local.', target: 'printer.local.' })
+
+    function from(address: string, port = 5353): dgram.RemoteInfo {
+      return { address, port, family: address.includes(':') ? 'IPv6' : 'IPv4', size: 0 }
+    }
+
+    /** The interface with the printer's SRV heard from its owner 2s ago. */
+    function heard(networkInterface = new NetworkInterface(), owner = OWNER) {
+      const response = new Packet().setAnswers([printer]).setResponseBit()
+      networkInterface._onMessage(response.toBuffer(), from(owner))
+      vi.advanceTimersByTime(2000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+      return networkInterface
+    }
+
+    interface QueryOptions {
+      address?: string
+      port?: number
+      QU?: boolean
+      TC?: boolean
+      knownAnswers?: SRVRecord[]
+    }
+
+    function query(networkInterface: NetworkInterface, options: QueryOptions = {}) {
+      const { address = QUERIER, port = 5353, QU = false, TC = false, knownAnswers = [] } = options
+      const question = new QueryRecord({ name: printer.name, qtype: printer.rrtype, QU })
+      const packet = new Packet().setQuestions([question]).setAnswers(knownAnswers)
+      packet.header.TC = TC ? 1 : 0
+
+      networkInterface._onMessage(packet.toBuffer(), from(address, port))
+    }
+
+    /** Sends a query at each of these times, in ms from now. */
+    function queriesAt(
+      networkInterface: NetworkInterface,
+      times: number[],
+      options: QueryOptions = {}
+    ) {
+      let now = 0
+      times.forEach((time) => {
+        vi.advanceTimersByTime(time - now)
+        now = time
+        query(networkInterface, options)
+      })
+    }
+
+    // a browser's first queries: 1s apart, then doubling (RFC 6762, section 5.2)
+    const BROWSING = [0, 1000, 3000, 7000]
+
+    /** A browser's first four queries, then 11s after the first: past the wait. */
+    function leftUnanswered(networkInterface: NetworkInterface, options: QueryOptions = {}) {
+      queriesAt(networkInterface, BROWSING, options)
+      vi.advanceTimersByTime(4000)
+    }
+
+    it('should flush a record when four queries for it go unanswered for 10s', () => {
+      const networkInterface = heard()
+      const expired = sinon.spy()
+      networkInterface.cache.on('expired', expired)
+
+      queriesAt(networkInterface, BROWSING)
+      vi.advanceTimersByTime(2900)
+      expect(networkInterface.cache.has(printer)).to.be.true
+
+      // 10s after the first query it expires in 1s, as after a goodbye
+      vi.advanceTimersByTime(1100)
+      expect(networkInterface.cache.has(printer)).to.be.false
+      expect(expired).to.have.been.calledOnce
+      expect(expired.firstCall.args[0].hash).to.equal(printer.hash)
+    })
+
+    it('should keep a record its owner answers for', () => {
+      const networkInterface = heard()
+
+      queriesAt(networkInterface, BROWSING)
+      vi.advanceTimersByTime(120)
+      const response = new Packet().setAnswers([printer]).setResponseBit()
+      networkInterface._onMessage(response.toBuffer(), from(OWNER))
+      vi.advanceTimersByTime(10_000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should keep a record when three queries go unanswered', () => {
+      const networkInterface = heard()
+
+      // a lossy network may swallow a live device's answers now and then
+      queriesAt(networkInterface, [0, 1000, 3000])
+      vi.advanceTimersByTime(9000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count the copies of a query over IPv4 and IPv6 once', () => {
+      const networkInterface = heard()
+
+      // three queries 1s apart, each sent over IPv4 and IPv6
+      ;[0, 1000, 1000].forEach((wait) => {
+        vi.advanceTimersByTime(wait)
+        query(networkInterface)
+        query(networkInterface, { address: 'fe80::30%Wi-Fi' })
+      })
+      vi.advanceTimersByTime(10_000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count queries over IPv6 from the same network', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: 'fe80::30%Wi-Fi' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not count QU questions, which may be answered by unicast', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { QU: true })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count legacy queries, which are answered by unicast', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { port: 49152 })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count truncated queries, whose known answers continue elsewhere', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { TC: true })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries that list it as a known answer', () => {
+      const networkInterface = heard()
+      const known = new SRVRecord({ name: printer.name, target: printer.target, ttl: 60 })
+
+      leftUnanswered(networkInterface, { knownAnswers: [known] })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count queries that list it with less than half its TTL left', () => {
+      const networkInterface = heard()
+      const known = new SRVRecord({ name: printer.name, target: printer.target, ttl: 59 })
+
+      leftUnanswered(networkInterface, { knownAnswers: [known] })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not count queries from this host', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: '192.168.1.5' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries from another network of the shared interface', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: '10.0.0.30' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries from networks the host is not on', () => {
+      const networkInterface = heard(new NetworkInterface(), '172.16.0.20')
+
+      leftUnanswered(networkInterface, { address: '172.16.0.30' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should never flush a record heard from this host', () => {
+      const networkInterface = heard(new NetworkInterface(), '192.168.1.5')
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should never flush a record this interface multicast itself', () => {
+      const networkInterface = heard()
+      ;(networkInterface as any)._history.add(printer)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should flush records on a named interface', () => {
+      const named = new NetworkInterface('Wi-Fi', '192.168.1.5')
+      ;(named as any)._subnets = (named as any)._ownSubnets() // as when bound
+      const networkInterface = heard(named)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should stop waiting for answers when the interface stops', () => {
+      const networkInterface = heard()
+
+      query(networkInterface)
+      networkInterface.stop()
+
+      expect((networkInterface.cache as any)._unanswered.size).to.equal(0)
+      expect((networkInterface.cache as any)._poofTimers.count()).to.equal(0)
+    })
+  })
+
   describe('#hasRecentlySent()', function () {
     it('should be true if recently sent / false if not', () => {
       const networkInterface = new NetworkInterface()

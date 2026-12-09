@@ -6,7 +6,10 @@ import sinon from 'sinon'
 import sinonChai from 'sinon-chai'
 import 'sinon-chai'
 chai.use(sinonChai)
-import { PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
+import { PTRRecord, ResourceRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
+import { QueryRecord } from './QueryRecord.js'
+import { RecordCollection } from './RecordCollection.js'
+import { RType } from './constants.js'
 
 import { ExpiringRecordCollection } from './ExpiringRecordCollection.js'
 
@@ -284,6 +287,209 @@ describe('ExpiringRecordCollection', function () {
       collection.add(SRV_1, true)
       collection.add(new SRVRecord({ name: 'SRV', target: 'third', ttl: 10 }))
       expect(collection.hasConflictWith(SRV_2)).to.be.true
+    })
+  })
+
+  describe('#expectedAnswers()', function () {
+    const question = new QueryRecord({ name: 'SRV', qtype: RType.SRV })
+
+    it('should return the records that answer the question', () => {
+      const collection = new ExpiringRecordCollection([SRV_1, SRV_2, TXT])
+      const answers = collection.expectedAnswers(question, new RecordCollection())
+
+      expect(answers.map((record) => record.hash)).to.have.members([SRV_1.hash, SRV_2.hash])
+    })
+
+    it('should leave out known answers with at least half their TTL left', () => {
+      const collection = new ExpiringRecordCollection([SRV_1, SRV_2])
+      const known = new RecordCollection([
+        new SRVRecord({ name: 'SRV', target: 'something', ttl: 5 })
+      ])
+
+      const answers = collection.expectedAnswers(question, known)
+
+      expect(answers.map((record) => record.hash)).to.eql([SRV_2.hash])
+    })
+
+    it('should keep known answers with less than half their TTL left', () => {
+      const collection = new ExpiringRecordCollection([SRV_1])
+      const known = new RecordCollection([
+        new SRVRecord({ name: 'SRV', target: 'something', ttl: 4 })
+      ])
+
+      const answers = collection.expectedAnswers(question, known)
+
+      expect(answers.map((record) => record.hash)).to.eql([SRV_1.hash])
+    })
+  })
+
+  describe('#expectAnswer()', function () {
+    // long enough TTLs that the records do not run out in these tests
+    const SRV_LONG = new SRVRecord({ name: 'SRV', target: 'something', ttl: 120 })
+    const PTR_LONG = new PTRRecord({ name: 'PTR', PTRDName: 'something', ttl: 4500 })
+
+    // a browser's first queries: 1s apart, then doubling (RFC 6762, section 5.2)
+    const BROWSING = [0, 1000, 3000, 7000]
+
+    // a record heard from another host on 'eth0' 2s ago
+    function heard(record: ResourceRecord = SRV_LONG) {
+      const collection = new ExpiringRecordCollection()
+      collection.add(record, false, 'eth0')
+      vi.advanceTimersByTime(2000)
+      return collection
+    }
+
+    /** Notes a query for the record at each of these times, in ms from now. */
+    function queriesAt(
+      collection: ExpiringRecordCollection,
+      times: number[],
+      record: ResourceRecord = SRV_LONG,
+      network = 'eth0'
+    ) {
+      let now = 0
+      times.forEach((time) => {
+        vi.advanceTimersByTime(time - now)
+        now = time
+        collection.expectAnswer(record, network)
+      })
+    }
+
+    function unanswered(collection: ExpiringRecordCollection) {
+      return (collection as any)._unanswered.size
+    }
+
+    it('should flush a record left unanswered by four queries in 10s', () => {
+      const collection = heard()
+      const expired = sinon.spy()
+      collection.on('expired', expired)
+
+      queriesAt(collection, BROWSING)
+      vi.advanceTimersByTime(3000) // 10s after the first query
+
+      // flushed like a goodbye: gone 1s later
+      expect(collection.has(SRV_LONG)).to.be.true
+      vi.advanceTimersByTime(1000)
+      expect(collection.has(SRV_LONG)).to.be.false
+      expect(expired).to.have.been.calledOnceWith(SRV_LONG)
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should keep a record left unanswered by three queries', () => {
+      const collection = heard()
+
+      queriesAt(collection, [0, 1000, 3000])
+      vi.advanceTimersByTime(9000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should count queries again once 10s have passed', () => {
+      const collection = heard(PTR_LONG)
+
+      // three in the first 10s, then a new count starts at 10.5s
+      queriesAt(collection, [0, 3000, 6000, 10_500, 11_500], PTR_LONG)
+      expect(collection.has(PTR_LONG)).to.be.true
+
+      // four within 10s of 10.5s: flushed at 20.5s, gone at 21.5s
+      queriesAt(collection, [1000, 2000], PTR_LONG)
+      vi.advanceTimersByTime(8000)
+      expect(collection.has(PTR_LONG)).to.be.false
+    })
+
+    it('should count copies of a query less than 1s apart once', () => {
+      const collection = heard()
+
+      // each query over IPv4 and, 5ms later, over IPv6
+      queriesAt(collection, [0, 5, 1000, 1005, 3000, 3005])
+      vi.advanceTimersByTime(9000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+    })
+
+    it('should keep a record its owner sends again', () => {
+      const collection = heard()
+
+      queriesAt(collection, BROWSING)
+      vi.advanceTimersByTime(100)
+      collection.add(SRV_LONG, false, 'eth0')
+      vi.advanceTimersByTime(5000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should not count a query right after the record was heard', () => {
+      const collection = new ExpiringRecordCollection()
+      collection.add(SRV_LONG, false, 'eth0')
+
+      // its owner may leave out a record it multicast less than 1s ago
+      queriesAt(collection, [500, 1500, 2500, 3500])
+      vi.advanceTimersByTime(11_000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+    })
+
+    it('should ignore queries from another network', () => {
+      const collection = heard()
+
+      queriesAt(collection, BROWSING, SRV_LONG, 'wlan0')
+      vi.advanceTimersByTime(4000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should never flush a record heard from this host', () => {
+      const collection = new ExpiringRecordCollection()
+      collection.add(SRV_LONG, true, 'eth0')
+      vi.advanceTimersByTime(2000)
+
+      queriesAt(collection, BROWSING)
+      vi.advanceTimersByTime(4000)
+
+      expect(collection.has(SRV_LONG)).to.be.true
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should never flush a record with more than 1 KB of rdata', () => {
+      const long = 'x'.repeat(200)
+      const txt = { a: long, b: long, c: long, d: long, e: long, f: long }
+      const big = new TXTRecord({ name: 'TXT', txt, ttl: 120 })
+      const collection = heard(big)
+
+      queriesAt(collection, BROWSING, big)
+      vi.advanceTimersByTime(4000)
+
+      expect(big.rdataLength()).to.be.above(1024)
+      expect(collection.has(big)).to.be.true
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should ignore records it does not have', () => {
+      const collection = heard()
+
+      collection.expectAnswer(TXT, 'eth0')
+
+      expect(unanswered(collection)).to.equal(0)
+    })
+
+    it('should stop waiting when the record is deleted or the collection cleared', () => {
+      const collection = heard()
+      const other = new TXTRecord({ name: 'TXT', ttl: 100 })
+      collection.add(other, false, 'eth0')
+      vi.advanceTimersByTime(2000)
+
+      collection.expectAnswer(SRV_LONG, 'eth0')
+      collection.expectAnswer(other, 'eth0')
+      expect(unanswered(collection)).to.equal(2)
+
+      collection.delete(SRV_LONG)
+      expect(unanswered(collection)).to.equal(1)
+
+      collection.clear()
+      expect(unanswered(collection)).to.equal(0)
+      expect((collection as any)._poofTimers.count()).to.equal(0)
     })
   })
 
