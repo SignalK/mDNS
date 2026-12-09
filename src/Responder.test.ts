@@ -143,6 +143,16 @@ describe('Responder', () => {
 
       expect(responder.state).to.equal('stopped')
     })
+
+    it('should emit stopped', () => {
+      const { responder } = harness(records, bridgeable)
+      const stopped = sinon.spy()
+      responder.on('stopped', stopped)
+
+      responder.stop()
+
+      expect(stopped).to.have.been.calledOnce
+    })
   })
 
   describe('#goodbye()', () => {

@@ -88,6 +88,7 @@ class ConflictCounter {
  * @emits 'probingComplete' when probing has completed successfully
  * @emits 'rename' w/ new name whenever a conflict forces a rename
  * @emits 'error'
+ * @emits 'stopped' when it reaches the stopped state
  */
 
 /**
@@ -301,7 +302,7 @@ export class Responder extends StateMachine {
     },
 
     // Terminal state. Cleans up any existing timers and stops listening to
-    // interfaces. Emits any errors, like from probing timeouts.
+    // interfaces. Emits any errors, like from probing timeouts, then 'stopped'.
     stopped: {
       enter: (err?: Error) => {
         // [debug]: Responder stopping (${this._id});
@@ -313,6 +314,7 @@ export class Responder extends StateMachine {
         this._removeListeners()
 
         if (err) this.emit('error', err)
+        this.emit('stopped')
 
         // override this.transition, because responder is stopped now
         // (shouldn't ever be a problem anyway, mostly for debugging)

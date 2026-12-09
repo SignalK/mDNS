@@ -381,6 +381,27 @@ describe('Advertisement', () => {
     )
   })
 
+  describe('a restart during the hostname probe', () => {
+    it('should still call the start callback', async () => {
+      const { ad, responder } = harness('_http._tcp', 1234)
+      sinon.stub(ad as any, '_getDefaultID').resolves()
+      sinon.stub(ad as any, '_makeAddressRecords').returns([])
+      sinon.stub(ad as any, '_advertiseService')
+      responder.stop.callsFake(() => responder.emit('stopped'))
+      const callback = sinon.spy()
+
+      ad.start(callback)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(responder.start).to.have.been.calledOnce // probing the hostname
+
+      sleep.emit('wake')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(callback).to.have.been.calledOnceWith(undefined, 'started')
+      expect(responder.start).to.have.been.calledTwice // the restart probes again
+    })
+  })
+
   describe('#_waitForDefaultID()', () => {
     afterEach(() => vi.useRealTimers())
 
@@ -505,6 +526,18 @@ describe('Advertisement', () => {
         responder.emit('probingComplete') // <-- gets created with ^
       })
     )
+
+    it('should reject with Cancelled when the responder stops before probing finished', async () => {
+      const { ad, responder } = harness('_http._tcp', 1234)
+      sinon.stub(ad as any, '_makeAddressRecords').returns([])
+
+      const advertising = (ad as any)._advertiseHostname()
+      responder.emit('stopped')
+
+      const err = await advertising.catch((e: Error) => e)
+      expect(err).to.be.an('error')
+      expect(err.constructor.name).to.equal('Cancelled')
+    })
 
     it('should handle rename events with _onHostRename', () => {
       const { ad, responder } = harness('_http._tcp', 1234)
