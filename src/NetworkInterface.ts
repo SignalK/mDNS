@@ -722,51 +722,48 @@ export class NetworkInterface extends EventEmitter {
       return
     }
 
-    if (packet.isAnswer() && !destination) {
-      //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
-      this._history.addEach([...packet.answers, ...packet.additionals])
-    }
+    // RFC 6762 17: a packet has to fit in one frame, a bigger one goes out as several
+    const packets = packet.split()
+    const done = callback && misc.after_n(callback, sockets.length * packets.length)
 
-    const done = callback && misc.after_n(callback, sockets.length)
-    const buf = packet.toBuffer()
+    packets.forEach((part) => {
+      if (part.isAnswer() && !destination) {
+        //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
+        this._history.addEach([...part.answers, ...part.additionals])
+      }
 
-    // send packet on each socket
-    sockets.forEach((socket) => {
-      const family = socket.address().family
-      const port = destination ? destination.port : MDNS_PORT
-      const address = destination ? destination.address : MDNS_ADDRESS[<'IPv4' | 'IPv6'>family]
+      const buf = part.toBuffer()
 
-      // the outgoing list _should_ only have a few at any given time
-      // but just in case, make sure it doesn't grow indefinitely
-      //if (debug.isEnabled && this._buffers.length < 10) this._buffers.push(buf);
+      // send packet on each socket
+      sockets.forEach((socket) => {
+        const family = socket.address().family
+        const port = destination ? destination.port : MDNS_PORT
+        const address = destination ? destination.address : MDNS_ADDRESS[<'IPv4' | 'IPv6'>family]
 
-      // [debug]: ${this._id} (${family}) -> ${address}:${port}\n\n--> ${packet}\n\n
+        // the outgoing list _should_ only have a few at any given time
+        // but just in case, make sure it doesn't grow indefinitely
+        //if (debug.isEnabled && this._buffers.length < 10) this._buffers.push(buf);
 
-      socket.send(buf, 0, buf.length, port, address, (err) => {
-        if (!err) {
-          done?.()
-          return
-        }
+        // [debug]: ${this._id} (${family}) -> ${address}:${port}\n\n--> ${packet}\n\n
 
-        const code = (err as NodeJS.ErrnoException).code ?? ''
+        socket.send(buf, 0, buf.length, port, address, (err) => {
+          if (!err) {
+            done?.()
+            return
+          }
 
-        if (TRANSIENT_SEND_ERRORS.has(code)) {
-          debug(`${this._id}: could not send to ${address}: ${code}`)
-          done?.()
-          return
-        }
+          const code = (err as NodeJS.ErrnoException).code ?? ''
 
-        // any other error goes to the handler:
-        if (code !== 'EMSGSIZE') {
+          // EMSGSIZE too: packets are already split by size, so one that is
+          // still too big holds a single record that no split can help
+          if (TRANSIENT_SEND_ERRORS.has(code) || code === 'EMSGSIZE') {
+            debug(`${this._id}: could not send to ${address}: ${code}`)
+            done?.()
+            return
+          }
+
+          // any other error goes to the handler:
           this._onError(err)
-          return
-        }
-
-        // split big packets up and resend:
-        // [debug]: Packet too big to send, splitting;
-
-        packet.split().forEach((half) => {
-          this.send(half, destination, callback)
         })
       })
     })

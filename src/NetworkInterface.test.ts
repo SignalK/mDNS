@@ -9,7 +9,7 @@ import _ from 'lodash'
 
 chai.use(sinonChai)
 
-import { Packet } from './Packet.js'
+import { MAX_PACKET_SIZE, Packet } from './Packet.js'
 import { PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
 import { QueryRecord } from './QueryRecord.js'
 import { NetworkInterface } from './NetworkInterface.js'
@@ -1198,21 +1198,87 @@ describe('NetworkInterface', function () {
       expect(networkInterface.hasRecentlySent(answer)).to.be.true
     })
 
-    it('should split packet and resend on EMSGSIZE', () => {
+    describe('with a packet bigger than one frame', function () {
+      // 60 known answers of about 45 bytes each
+      function bigQuery() {
+        const packet = new Packet()
+        packet.setQuestions([question])
+        packet.setAnswers(
+          Array.from(
+            { length: 60 },
+            (_, i) =>
+              new PTRRecord({
+                name: '_http._tcp.local.',
+                PTRDName: `Instance ${i}._http._tcp.local.`
+              })
+          )
+        )
+        return packet
+      }
+
+      function sentPackets(socket: ReturnType<typeof Fake.Socket>) {
+        return socket.send.getCalls().map((call) => new Packet(call.args[0] as Buffer))
+      }
+
+      it('should send it as several packets that each fit', function () {
+        const { networkInterface, socket } = harness()
+        const packet = bigQuery()
+
+        networkInterface.send(packet, undefined, callback)
+
+        const sent = sentPackets(socket)
+        expect(sent.length).to.be.above(1)
+        sent.forEach((p) => expect(p.toBuffer().length).to.be.at.most(MAX_PACKET_SIZE))
+        expect(sent.flatMap((p) => p.answers).length).to.equal(packet.answers.length)
+        expect(callback).to.have.been.calledOnce
+      })
+
+      it('should send the known answers that continue a truncated query', function () {
+        const { networkInterface, socket } = harness()
+
+        networkInterface.send(bigQuery(), undefined, callback)
+
+        const [first, ...rest] = sentPackets(socket)
+        expect(first.header.TC).to.equal(1)
+        expect(first.questions).to.have.lengthOf(1)
+        expect(rest).to.not.be.empty
+        rest.forEach((p) => expect(p.questions).to.be.empty)
+      })
+
+      it('should only add the records it sent to the history', function () {
+        const { networkInterface } = harness()
+
+        const entries = Array.from({ length: 7 }, (_, i) => [`k${i}`, 'x'.repeat(240)])
+        const huge = new TXTRecord({ name: 'Huge', txt: Object.fromEntries(entries) })
+        const PTR = new PTRRecord({ name: 'PTR', PTRDName: 'Huge', additionals: [huge] })
+
+        const packet = new Packet()
+        packet.setResponseBit()
+        packet.setAnswers([PTR])
+        packet.setAdditionals([huge])
+
+        networkInterface.send(packet, undefined, callback)
+
+        expect(networkInterface.hasRecentlySent(PTR)).to.be.true
+        expect(networkInterface.hasRecentlySent(huge)).to.be.false
+      })
+    })
+
+    it('should skip a packet the socket finds too big (EMSGSIZE)', function () {
       const { networkInterface, socket } = harness()
+      const onError = sinon.spy()
+      networkInterface.on('error', onError)
 
-      const err = Object.assign(new Error(), { code: 'EMSGSIZE' })
-
-      socket.send.onFirstCall().yields(err)
+      socket.send.yields(Object.assign(new Error('too big'), { code: 'EMSGSIZE' }))
 
       const packet = new Packet()
       packet.setQuestions([question])
+      networkInterface.send(packet, undefined, callback)
 
-      sinon.spy(networkInterface, 'send')
-
-      networkInterface.send(packet)
-
-      expect(networkInterface.send).to.have.callCount(3) // first call + 2 more for each half
+      expect(socket.send).to.have.been.calledOnce
+      expect(callback).to.have.been.calledOnce
+      expect(onError).to.not.have.been.called
+      expect((networkInterface as any)._isBound).to.be.true
     })
 
     it('should keep running when the network is unreachable', function () {

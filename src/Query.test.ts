@@ -222,6 +222,23 @@ describe('Query', () => {
       expect(networkInterface.send).to.not.have.been.called
     })
 
+    it('should not send known answers alone when every question was suppressed', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+
+      // a packet like that would look like the continuation of a truncated query
+      const packet = new Packet()
+      packet.setAnswers([new PTRRecord({ name: '_http._tcp.local.', PTRDName: 'A' })])
+      sinon.stub(query as any, '_addKnownAnswers').returns(packet)
+
+      ;(query as any)._send()
+
+      expect(networkInterface.send).to.not.have.been.called
+    })
+
     it('should make next packet early and queue next send', () => {
       const networkInterface = Fake.NetworkInterface()
       const offswitch = Fake.EventEmitter()
