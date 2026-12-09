@@ -690,6 +690,47 @@ describe('Advertisement', () => {
       expect(records[5]).to.be.instanceOf(PTRRecord)
       expect(records[5].name).to.equal('_printer._sub._http._tcp.local.')
     })
+
+    it('should give SRV/NSEC 120 seconds and TXT/PTR 75 minutes by default', () => {
+      const { ad } = harness('_http._tcp', 1234, { name: 'Instance', subtypes: ['_printer'] })
+
+      const hostnameResponder = Fake.Responder()
+      hostnameResponder.getRecords.returns([])
+
+      const records = (ad as any)._makeServiceRecords(hostnameResponder)
+
+      expect(records.map((record: ResourceRecord) => record.ttl)).to.eql([
+        120, // SRV
+        4500, // TXT
+        120, // NSEC
+        4500, // PTR
+        4500, // PTR (enumerator)
+        4500 // PTR (subtype)
+      ])
+    })
+
+    it('should use hostTTL for SRV/NSEC and serviceTTL for TXT/PTR', () => {
+      const { ad } = harness('_http._tcp', 1234, {
+        name: 'Instance',
+        subtypes: ['_printer'],
+        hostTTL: 30,
+        serviceTTL: 600
+      })
+
+      const hostnameResponder = Fake.Responder()
+      hostnameResponder.getRecords.returns([])
+
+      const records = (ad as any)._makeServiceRecords(hostnameResponder)
+
+      expect(records.map((record: ResourceRecord) => record.ttl)).to.eql([
+        30, // SRV
+        600, // TXT
+        30, // NSEC
+        600, // PTR
+        600, // PTR (enumerator)
+        600 // PTR (subtype)
+      ])
+    })
   })
 
   describe('on every interface', () => {

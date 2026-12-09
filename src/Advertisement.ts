@@ -78,12 +78,14 @@ export interface AdvertisementOptions {
   interface?: string
 
   /**
-   * Time To Live (TTL) to use for the hostname record (A/AAAA). Defaults to 120 seconds.
+   * Time To Live (TTL) in seconds for the records that name the host: A, AAAA, SRV and NSEC.
+   * Defaults to 120 seconds, as RFC 6762 section 10 recommends.
    */
   hostTTL?: number
 
   /**
-   * Time to Live (TTL) to use for the service record(s) (NSEC/SRV/TXT). Defaults to 120 seconds.
+   * Time To Live (TTL) in seconds for the PTR and TXT records. Defaults to 4500 seconds
+   * (75 minutes), as RFC 6762 section 10 recommends.
    */
   serviceTTL?: number
 }
@@ -192,7 +194,7 @@ export class Advertisement extends EventEmitter {
   }
 
   /**
-   * The Time To Live (TTL) for the automatically advertised hostname record.
+   * The Time To Live (TTL) for the A, AAAA, SRV and NSEC records.
    * Defaults to 120 seconds. Can be changed when the Advertisement is constructed.
    */
   get hostTTL() {
@@ -200,8 +202,8 @@ export class Advertisement extends EventEmitter {
   }
 
   /**
-   * The Time To Live (TTL) for the service records (NSEC/SRV/TXT).
-   * Defaults to 120 seconds. Can be changed when the Advertisement is constructed.
+   * The Time To Live (TTL) for the PTR and TXT records.
+   * Defaults to 4500 seconds. Can be changed when the Advertisement is constructed.
    */
   get serviceTTL() {
     return this._serviceTTL
@@ -240,7 +242,7 @@ export class Advertisement extends EventEmitter {
   private _tld: string
   private _state: 'started' | 'stopped'
   private _hostTTL = 120
-  private _serviceTTL = 120
+  private _serviceTTL = 4500
   private _txt: misc.TXTData
   private _id: string
   private _interface: NetworkInterface
@@ -858,12 +860,14 @@ export class Advertisement extends EventEmitter {
       ttl: this._hostTTL
     })
 
+    // RFC 6762 section 10: records that name the host, like SRV, get the host's TTL,
+    // and the other records 75 minutes.
     const SRV = new SRVRecord({
       name: serviceName,
       target: misc.fqdn(this._hostname, this._tld),
       port: this.port,
       additionals: [NSEC, ...interfaceRecords],
-      ttl: this._serviceTTL
+      ttl: this._hostTTL
     })
 
     const TXT = new TXTRecord({
