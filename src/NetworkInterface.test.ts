@@ -885,6 +885,17 @@ describe('NetworkInterface', function () {
     })
   })
 
+  describe('#lastSentAt()', function () {
+    it('should return when the record was last sent, if it was', () => {
+      const networkInterface = new NetworkInterface()
+      const SRV = new SRVRecord({ name: 'SRV' })
+
+      expect(networkInterface.lastSentAt(SRV)).to.be.undefined
+      ;(networkInterface as any)._history.add(SRV)
+      expect(networkInterface.lastSentAt(SRV)).to.equal(Date.now())
+    })
+  })
+
   describe('#hasRecentlySent()', function () {
     it('should be true if recently sent / false if not', () => {
       const networkInterface = new NetworkInterface()

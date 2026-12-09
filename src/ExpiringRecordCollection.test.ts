@@ -77,6 +77,23 @@ describe('ExpiringRecordCollection', function () {
     })
   })
 
+  describe('#addedAt()', function () {
+    it('should return when the record was last added', () => {
+      const collection = new ExpiringRecordCollection([PTR])
+      const first = Date.now()
+      expect(collection.addedAt(PTR)).to.equal(first)
+
+      vi.advanceTimersByTime(5000)
+      collection.add(PTR)
+      expect(collection.addedAt(PTR)).to.equal(first + 5000)
+    })
+
+    it('should return undefined for a record not in the collection', () => {
+      const collection = new ExpiringRecordCollection([PTR])
+      expect(collection.addedAt(TXT)).to.be.undefined
+    })
+  })
+
   describe('#hasAddedWithin()', function () {
     it('should be false if record does not exist yet', () => {
       const collection = new ExpiringRecordCollection([PTR])

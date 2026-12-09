@@ -5,7 +5,8 @@ import sinon from 'sinon'
 import _ from 'lodash'
 
 import { Packet } from './Packet.js'
-import { ARecord, NSECRecord, PTRRecord, TXTRecord } from './ResourceRecord.js'
+import { ARecord, NSECRecord, PTRRecord, ResourceRecord, TXTRecord } from './ResourceRecord.js'
+import { ExpiringRecordCollection } from './ExpiringRecordCollection.js'
 import { GoodbyeResponse, MulticastResponse, UnicastResponse } from './Response.js'
 
 import * as Fake from './test-mocks.js'
@@ -104,7 +105,7 @@ describe('MulticastResponse', () => {
   describe('#_send()', () => {
     it('should not reschedule if out of repeats', () => {
       const response = new MulticastResponse(intf, offswitch)
-      sinon.stub(response, '_suppressRecents')
+      sinon.stub(response, '_suppressRecents').returns(new Packet())
 
       response._send()
 
@@ -113,7 +114,7 @@ describe('MulticastResponse', () => {
 
     it('should reschedule next response, doubling delay', () => {
       const response = new MulticastResponse(intf, offswitch)
-      sinon.stub(response, '_suppressRecents')
+      sinon.stub(response, '_suppressRecents').returns(new Packet())
       sinon.stub(response, '_makePacket')
       sinon.stub(response, 'stop')
 
@@ -132,6 +133,49 @@ describe('MulticastResponse', () => {
 
       vi.advanceTimersByTime(4_000)
       expect(intf.send).to.not.have.callCount(4)
+    })
+  })
+
+  describe('repeats, with the interface history', () => {
+    // An interface that records outgoing answers and additionals like the real
+    // one, so recently sent records are suppressed by time.
+    function recordingInterface() {
+      const history = new ExpiringRecordCollection([], 'history')
+      const recording = Fake.NetworkInterface()
+      recording.send.callsFake((packet: Packet, _destination?: unknown, callback?: () => void) => {
+        history.addEach([...packet.answers, ...packet.additionals])
+        callback?.()
+      })
+      recording.hasRecentlySent.callsFake((record: ResourceRecord, range = 1) =>
+        history.hasAddedWithin(record, range)
+      )
+      recording.lastSentAt.callsFake((record: ResourceRecord) => history.addedAt(record))
+      return { recording, history }
+    }
+
+    const sent = (recording: ReturnType<typeof Fake.NetworkInterface>) =>
+      recording.send.getCalls().map((call) => (call.args[0] as Packet).answers.length)
+
+    it('should send its answers again on the repeat one second later', () => {
+      const { recording } = recordingInterface()
+      const TXT = new TXTRecord({ name: 'TXT' })
+
+      new MulticastResponse(recording, offswitch).add(TXT).repeat(3).start()
+      vi.advanceTimersByTime(3_000)
+
+      expect(sent(recording)).to.eql([1, 1, 1])
+    })
+
+    it('should leave out answers another response sent since', () => {
+      const { recording, history } = recordingInterface()
+      const TXT = new TXTRecord({ name: 'TXT' })
+
+      new MulticastResponse(recording, offswitch).add(TXT).repeat(3).start()
+      vi.advanceTimersByTime(500)
+      history.add(TXT) // another response sends it in between
+      vi.advanceTimersByTime(2_500)
+
+      expect(sent(recording)).to.eql([1, 0, 1])
     })
   })
 

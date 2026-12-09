@@ -682,6 +682,14 @@ export class NetworkInterface extends EventEmitter {
   }
 
   /**
+   * When the record was last multicast on this interface, in milliseconds since
+   * the epoch, or undefined if it was not sent recently.
+   */
+  lastSentAt(record: ResourceRecord) {
+    return this._history.addedAt(record)
+  }
+
+  /**
    * Send the packet on each socket for this interface.
    * If no unicast destination address/port is given the packet is sent to the
    * multicast address/port.

@@ -74,6 +74,12 @@ export class MulticastResponse extends EventEmitter {
   _queuedPacket = new Packet()
 
   /**
+   * When this response last multicast each of its answers, by record hash, as
+   * the interface's history has it
+   */
+  _sentAt: Record<string, number> = {}
+
+  /**
    * repeat responses, first at 1s apart, then increasing by a factor of 2
    */
   _timers = new TimerContainer()
@@ -159,6 +165,11 @@ export class MulticastResponse extends EventEmitter {
       if (this._repeats <= 0) this.stop()
     })
 
+    packet.answers.forEach((record) => {
+      const at = this._intf.lastSentAt(record)
+      if (at !== undefined) this._sentAt[record.hash] = at
+    })
+
     // reschedule the next response if needed. the packet is prepared in advance
     // so incoming responses can be checked for duplicate answers.
     if (this._repeats > 0) {
@@ -196,13 +207,20 @@ export class MulticastResponse extends EventEmitter {
    * being sent to the multicast address once every 1s except for probe responses
    * (and other defensive responses) that can be sent every 250ms.
    *
+   * A record this response sent itself, and nothing sent since, is not
+   * suppressed: the repeats are timed at least a second apart already, and a
+   * timer set for 1000 ms often fires exactly 1000 ms, by Date.now(), after the
+   * interface noted the send, which the check counts as within the second.
+   *
    * @param  {Packet} packet - the outgoing packet
    * @return {Packet}
    */
   _suppressRecents(packet: Packet) {
     const range = this._isDefensive ? 0.25 : 1.0
 
-    const answers = packet.answers.filter((record) => !this._intf.hasRecentlySent(record, range))
+    const answers = packet.answers.filter(
+      (record) => !this._intf.hasRecentlySent(record, range) || this._sentLastByThis(record)
+    )
 
     const suppressed = packet.answers.filter((a) => !~answers.indexOf(a))
 
@@ -212,6 +230,14 @@ export class MulticastResponse extends EventEmitter {
     }
 
     return packet
+  }
+
+  /**
+   * Whether the interface's last multicast of the record was this response's
+   */
+  _sentLastByThis(record: ResourceRecord) {
+    const at = this._sentAt[record.hash]
+    return at !== undefined && at === this._intf.lastSentAt(record)
   }
 
   /**
