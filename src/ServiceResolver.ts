@@ -302,10 +302,15 @@ export class ServiceResolver extends StateMachine {
    * should ignore those.
    */
   _onExpired(record: ResourceRecord) {
-    // PTR/SRV: transition to stopped, service is down
-    const isDown =
-      record.matches({ rrtype: RType.SRV, name: this.fullname }) ||
-      record.matches({ rrtype: RType.PTR, name: this.ptrname, PTRDName: this.fullname })
+    // PTR: transition to stopped, service is down
+    const isDown = record.matches({
+      rrtype: RType.PTR,
+      name: this.ptrname,
+      PTRDName: this.fullname
+    })
+
+    // SRV: transition to stopped if it was the last SRV of the service
+    const isSRV = record.matches({ rrtype: RType.SRV, name: this.fullname })
 
     // A/AAAA: remove address & transition to unresolved if none are left
     const isAddress =
@@ -318,6 +323,21 @@ export class ServiceResolver extends StateMachine {
     if (isDown) {
       //debug('Service expired, resolver going down. (%s)', record);
       this.transition('stopped')
+    }
+
+    if (isSRV) {
+      // A device that changes its port or host name announces a new SRV with
+      // the cache-flush bit, which makes the old one expire 1s later (RFC 6762
+      // section 10.2). That is no goodbye: the service is only down when no
+      // SRV for it is left. Otherwise the one that is left is the service now.
+      // Any SRV still in the cache counts, however little of its TTL is left.
+      const left = this._interface.cache.find(
+        new QueryRecord({ name: this.fullname, qtype: RType.SRV }),
+        0
+      )
+
+      if (left && left.length) this.handle('incomingRecords', left)
+      else this.transition('stopped')
     }
 
     if (isAddress) {

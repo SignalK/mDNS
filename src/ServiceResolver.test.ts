@@ -5,8 +5,17 @@ import sinon from 'sinon'
 import _ from 'lodash'
 
 import { Packet } from './Packet.js'
-import { AAAARecord, ARecord, PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
+import {
+  AAAARecord,
+  ARecord,
+  PTRRecord,
+  ResourceRecord,
+  SRVRecord,
+  TXTRecord
+} from './ResourceRecord.js'
 import { RType } from './constants.js'
+import { ExpiringRecordCollection } from './ExpiringRecordCollection.js'
+import { NetworkInterface } from './NetworkInterface.js'
 import { ServiceResolver } from './ServiceResolver.js'
 
 import * as Fake from './test-mocks.js'
@@ -222,6 +231,22 @@ describe('ServiceResolver', () => {
       resolver._onExpired(PTR)
 
       expect(resolver.transition).to.have.been.calledTwice.calledWith('stopped')
+    })
+
+    it('should not stop if another SRV for the service is left', () => {
+      const { resolver, cache } = harness()
+      sinon.stub(resolver, 'transition')
+      sinon.stub(resolver, 'handle')
+
+      const moved = new SRVRecord({ name: fullname, target: target, port: 8080 })
+      cache.find.returns([moved])
+
+      resolver._onExpired(SRV)
+
+      expect(resolver.transition).to.not.have.been.called
+      expect(resolver.handle).to.have.been.calledWith('incomingRecords', [moved])
+
+      cache.find.resetBehavior()
     })
 
     it('should remove dying addresses and unresolve if needed', () => {
@@ -581,6 +606,101 @@ describe('ServiceResolver', () => {
         cache.emit('expired', SRV)
       })
     )
+
+    describe('with a real cache', () => {
+      // Resolves the service from records that went through a real cache, the
+      // way NetworkInterface handles an incoming answer packet
+      function resolvedWithCache() {
+        const { resolver, networkInterface } = harness()
+        const cache = new ExpiringRecordCollection()
+        networkInterface.cache = cache
+
+        const deliver = (records: ResourceRecord[]) => {
+          const packet = new Packet()
+          packet.setResponseBit()
+          packet.setAnswers(records)
+
+          NetworkInterface.prototype._addToCache.call(networkInterface, packet)
+          networkInterface.emit('answer', packet)
+        }
+
+        const events: string[] = []
+        resolver.on('resolved', () => events.push('resolved'))
+        resolver.on('updated', () => events.push('updated'))
+        resolver.on('down', () => events.push('down'))
+
+        resolver.start()
+        deliver([SRV, TXT, A, AAAA])
+
+        // the cache flushes only records that are older than 1s
+        vi.advanceTimersByTime(5 * 1000)
+
+        const cleanUp = () => {
+          resolver.stop()
+          cache.clear()
+        }
+
+        return { resolver, deliver, events, cleanUp }
+      }
+
+      it('should take a new port from a replaced SRV as an update', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+
+        deliver([new SRVRecord({ name: fullname, target: target, port: 8080 })])
+
+        // the old SRV expires 1s after the cache-flush
+        vi.advanceTimersByTime(1100)
+
+        expect(events).to.eql(['resolved', 'updated'])
+        expect(resolver.state).to.equal('resolved')
+        expect(resolver.port).to.equal(8080)
+
+        cleanUp()
+      })
+
+      it('should take a new target from a replaced SRV as an update', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+        const renamed = 'Renamed.local.'
+
+        deliver([
+          new SRVRecord({ name: fullname, target: renamed, port: 8000 }),
+          new ARecord({ name: renamed, address: '2.2.2.2' })
+        ])
+
+        // the old SRV expires 1s after the cache-flush
+        vi.advanceTimersByTime(1100)
+
+        expect(events).to.eql(['resolved', 'updated'])
+        expect(resolver.state).to.equal('resolved')
+        expect(resolver.target).to.equal(renamed)
+        expect(resolver.addresses).to.eql(['2.2.2.2'])
+
+        // the address records of the old target expiring change nothing
+        vi.advanceTimersByTime(115 * 1000)
+
+        expect(events).to.eql(['resolved', 'updated'])
+        expect(resolver.addresses).to.eql(['2.2.2.2'])
+
+        cleanUp()
+      })
+
+      it('should still go down on a goodbye for its only SRV', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+
+        const goodbye = SRV.clone()
+        goodbye.ttl = 0
+        deliver([goodbye])
+
+        // the goodbye makes the SRV expire 1s later
+        expect(events).to.eql(['resolved'])
+        vi.advanceTimersByTime(1100)
+
+        expect(events).to.eql(['resolved', 'down'])
+        expect(resolver.state).to.equal('stopped')
+
+        cleanUp()
+      })
+    })
 
     it('should ignore interface and cache events in stopped state', () => {
       const { resolver, networkInterface, cache } = harness()
