@@ -723,13 +723,18 @@ describe('NetworkInterface', function () {
   describe('#_onMessage()', function () {
     const msg = new Packet().toBuffer()
     const rinfo: dgram.RemoteInfo = {
-      address: '1.1.1.1',
+      address: '192.168.1.20',
       port: 5353,
       family: 'IPv4',
       size: 0
     }
 
     const PacketConstructor = sinon.stub()
+
+    // an earlier sinon.resetBehavior() also cleared the host's interfaces
+    beforeEach(() => {
+      ;(Platform.getNetworkInterfaces as sinon.SinonStub).returns(interfaceAddresses)
+    })
 
     function harness(packet: Packet) {
       class NetworkInterfaceWithMocks extends NetworkInterface {
@@ -855,20 +860,112 @@ describe('NetworkInterface', function () {
       })
     })
 
-    it('should take packets from any network on the shared interface', function () {
-      const networkInterface = new NetworkInterface()
-      const onQuery = sinon.spy()
-      networkInterface.on('query', onQuery)
-
+    describe('on the shared interface', () => {
+      const stub = Platform.getNetworkInterfaces as sinon.SinonStub
       const query = new Packet().setQuestions([new QueryRecord({ name: 'TXT' })]).toBuffer()
-      networkInterface._onMessage(query, {
-        address: '10.0.0.8',
-        port: 5353,
-        family: 'IPv4',
-        size: 0
+      const answer = new Packet()
+        .setAnswers([new TXTRecord({ name: 'TXT' })])
+        .setResponseBit()
+        .toBuffer()
+
+      const withIPv6 = {
+        ...interfaceAddresses,
+        Lab: [
+          {
+            address: '2001:db8:1::5',
+            netmask: 'ffff:ffff:ffff:ffff::',
+            family: 'IPv6',
+            internal: false
+          }
+        ]
+      }
+
+      afterEach(() => stub.returns(interfaceAddresses))
+
+      function from(address: string): dgram.RemoteInfo {
+        return { address, port: 5353, family: address.includes(':') ? 'IPv6' : 'IPv4', size: 0 }
+      }
+
+      function takes(networkInterface: NetworkInterface, address: string) {
+        const onQuery = sinon.spy()
+        networkInterface.on('query', onQuery)
+        networkInterface._onMessage(query, from(address))
+        networkInterface.off('query', onQuery)
+        return onQuery.called
+      }
+
+      it('should take packets from the networks of the host', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        expect(takes(networkInterface, '192.168.1.20'), 'IPv4 network').to.be.true
+        expect(takes(networkInterface, '169.254.7.7'), 'IPv4 link-local').to.be.true
+        expect(takes(networkInterface, '2001:db8:1::77'), 'IPv6 network').to.be.true
+        expect(takes(networkInterface, 'fe80::99%Wi-Fi'), 'IPv6 link-local').to.be.true
+        expect(takes(networkInterface, 'fe80::99%Ethernet'), 'IPv6 link-local').to.be.true
       })
 
-      expect(onQuery).to.have.been.calledOnce
+      it('should take packets from the host itself', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['192.168.1.5', '127.0.0.1', '2001:db8:1::5', '::1']) {
+          expect(takes(networkInterface, address), address).to.be.true
+        }
+      })
+
+      it('should drop IPv6 packets from other networks', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['2001:db8:2::77', '2a00:1450::1', 'fd00:99::1']) {
+          expect(takes(networkInterface, address), address).to.be.false
+        }
+      })
+
+      // a packet to 224.0.0.251 is from the local link whatever its source
+      // (RFC 6762, section 11), and Node does not tell it from a unicast one
+      it('should take IPv4 packets from any address', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['10.0.0.8', '192.168.2.20', '203.0.113.9']) {
+          expect(takes(networkInterface, address), address).to.be.true
+        }
+      })
+
+      it('should not cache or pass on answers from other networks', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+        const onAnswer = sinon.spy()
+        networkInterface.on('answer', onAnswer)
+
+        networkInterface._onMessage(answer, from('2001:db8:2::77'))
+
+        expect(onAnswer).to.not.have.been.called
+        expect(networkInterface.cache.size).to.equal(0)
+      })
+
+      it('should follow the networks of the host as they change', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+        expect(takes(networkInterface, '2001:db8:2::77')).to.be.false
+
+        stub.returns({
+          ...interfaceAddresses,
+          Lab: [
+            {
+              address: '2001:db8:2::5',
+              netmask: 'ffff:ffff:ffff:ffff::',
+              family: 'IPv6',
+              internal: false
+            }
+          ]
+        })
+
+        expect(takes(networkInterface, '2001:db8:2::77')).to.be.true
+        expect(takes(networkInterface, '2001:db8:1::77')).to.be.false
+      })
     })
 
     it('should skip over packets that are invalid', function () {
