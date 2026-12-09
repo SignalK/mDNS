@@ -354,6 +354,55 @@ describe('UnicastResponse', () => {
         vi.advanceTimersByTime(120)
       })
     )
+
+    describe('with several responses to one query', () => {
+      // Every Advertisement has its own host name responder, so each of them
+      // answers a query for the host name with an equal A record.
+      const host = () => new ARecord({ name: 'host.local', address: '192.168.1.5' })
+      const other = new ARecord({ name: 'other.local', address: '192.168.1.6' })
+
+      const legacyQuery = () => {
+        const query = new Packet()
+        query.origin.address = '192.168.1.77'
+        query.origin.port = 2222
+        return query
+      }
+
+      it('should send an answer only once', () => {
+        const query = legacyQuery()
+        const first = new UnicastResponse(intf, offswitch).respondTo(query).add(host())
+        const second = new UnicastResponse(intf, offswitch).respondTo(query).add(host())
+        const stopped = sinon.spy()
+        second.on('stopped', stopped)
+
+        first.start()
+        second.start()
+        vi.advanceTimersByTime(0)
+
+        expect(intf.send).to.have.been.calledOnce
+        expect(stopped).to.have.been.called
+      })
+
+      it('should send only the answers not sent yet', () => {
+        const query = legacyQuery()
+        new UnicastResponse(intf, offswitch).respondTo(query).add(host()).start()
+        new UnicastResponse(intf, offswitch).respondTo(query).add([host(), other]).start()
+        vi.advanceTimersByTime(0)
+
+        expect(intf.send).to.have.been.calledTwice
+        const answers = intf.send.secondCall.args[0].answers
+        expect(answers).to.have.lengthOf(1)
+        expect(answers[0].name).to.equal('other.local')
+      })
+
+      it('should answer another query again', () => {
+        new UnicastResponse(intf, offswitch).respondTo(legacyQuery()).add(host()).start()
+        new UnicastResponse(intf, offswitch).respondTo(legacyQuery()).add(host()).start()
+        vi.advanceTimersByTime(0)
+
+        expect(intf.send).to.have.been.calledTwice
+      })
+    })
   })
 
   describe('#stop()', () => {
