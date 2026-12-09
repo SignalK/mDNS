@@ -59,16 +59,26 @@ export abstract class ResourceRecord {
 
   /**
    * Parse a record from a buffer. Starts reading the wrapped buffer at w/e
-   * position its at when fromBuffer is called.
+   * position its at when fromBuffer is called, and leaves it at the end of
+   * the record.
+   *
+   * The rdata is read within its rdlength. A record whose rdata does not
+   * parse to exactly that length is malformed: it is skipped and undefined is
+   * returned, so it cannot garble or drop the records after it (RFC 6762,
+   * section 6.1). Throws if the record runs past the end of the buffer.
    *
    * @param  {BufferWrapper} wrapper
-   * @return {ResourceRecord}
+   * @return {ResourceRecord | undefined}
    */
-  static fromBuffer(wrapper: BufferWrapper) {
+  static fromBuffer(wrapper: BufferWrapper): ResourceRecord | undefined {
     const name = wrapper.readFQDN()
     const rrtype = wrapper.readUInt16BE()
     const rrclass = wrapper.readUInt16BE()
     const ttl = wrapper.readUInt32BE()
+    const rdlength = wrapper.readUInt16BE()
+
+    const end = wrapper.tell() + rdlength
+    if (end > wrapper.buffer.length) throw new Error('Record data runs past the end of the buffer')
 
     // top-bit in rrclass is reused as the cache-flush bit
     const fields: ResourceRecordInit = {
@@ -79,14 +89,28 @@ export abstract class ResourceRecord {
       ttl
     }
 
-    if (rrtype === RType.A) return new ARecord(fields, wrapper)
-    if (rrtype === RType.PTR) return new PTRRecord(fields, wrapper)
-    if (rrtype === RType.TXT) return new TXTRecord(fields, wrapper)
-    if (rrtype === RType.AAAA) return new AAAARecord(fields, wrapper)
-    if (rrtype === RType.SRV) return new SRVRecord(fields, wrapper)
-    if (rrtype === RType.NSEC) return new NSECRecord(fields, wrapper)
+    // The rdata is read from a view of the buffer that ends with the rdata, so
+    // it cannot run into the next record. Names in it can still point back.
+    const rdata = new BufferWrapper(wrapper.buffer.subarray(0, end), wrapper.tell())
+    wrapper.seek(end)
 
-    return new UnknownResourceRecord(fields, wrapper)
+    const read = () => {
+      if (rrtype === RType.A) return new ARecord(fields, rdata)
+      if (rrtype === RType.PTR) return new PTRRecord(fields, rdata)
+      if (rrtype === RType.TXT) return new TXTRecord(fields, rdata)
+      if (rrtype === RType.AAAA) return new AAAARecord(fields, rdata)
+      if (rrtype === RType.SRV) return new SRVRecord(fields, rdata)
+      if (rrtype === RType.NSEC) return new NSECRecord(fields, rdata)
+
+      return new UnknownResourceRecord(fields, rdata)
+    }
+
+    try {
+      const record = read()
+      return rdata.tell() === end ? record : undefined
+    } catch {
+      return undefined
+    }
   }
 
   namehash!: string
@@ -314,7 +338,7 @@ export interface ARecordInit extends ResourceRecordInit {
 export class ARecord extends ResourceRecord {
   /**
    * @param  {object} fields
-   * @param  {BufferWrapper} [wrapper] - only used by the .fromBuffer method
+   * @param  {BufferWrapper} [wrapper] - the rdata, only used by the .fromBuffer method
    */
   constructor(fields: ARecordInit, wrapper?: BufferWrapper) {
     super({
@@ -333,7 +357,6 @@ export class ARecord extends ResourceRecord {
   address: string
 
   _readRData(wrapper: BufferWrapper) {
-    const _len = wrapper.readUInt16BE()
     const n1 = wrapper.readUInt8()
     const n2 = wrapper.readUInt8()
     const n3 = wrapper.readUInt8()
@@ -390,7 +413,6 @@ export class PTRRecord extends ResourceRecord {
   PTRDName: string
 
   _readRData(wrapper: BufferWrapper) {
-    const _len = wrapper.readUInt16BE()
     this.PTRDName = wrapper.readFQDN()
   }
 
@@ -446,12 +468,13 @@ export class TXTRecord extends ResourceRecord {
   txt: Record<string, true | string | null>
 
   _readRData(wrapper: BufferWrapper) {
-    const rdataLength = wrapper.readUInt16BE()
-    const end = wrapper.tell() + rdataLength
-    let len: number
+    // read each key: value pair, up to the end of the rdata
+    while (wrapper.remaining() > 0) {
+      let len = wrapper.readUInt8()
 
-    // read each key: value pair
-    while (wrapper.tell() < end && (len = wrapper.readUInt8())) {
+      // an empty string holds no key
+      if (!len) continue
+
       let key = ''
       let chr: string | undefined
       let value: Buffer | true | null
@@ -531,7 +554,6 @@ export class AAAARecord extends ResourceRecord {
   address: string
 
   _readRData(wrapper: BufferWrapper) {
-    const _len = wrapper.readUInt16BE()
     const raw = wrapper.read(16)
     const parts: string[] = []
 
@@ -556,8 +578,9 @@ export class AAAARecord extends ResourceRecord {
         ip = ipv4_match[1]
         const ipv4 = ipv4_match[2].match(/[0-9]+/g) ?? []
 
+        // two hex digits per byte, so 192.168.1.1 is c0a8:0101
         for (let i = 0; i < 4; i++) {
-          ipv4[i] = parseInt(ipv4[i], 10).toString(16)
+          ipv4[i] = parseInt(ipv4[i], 10).toString(16).padStart(2, '0')
         }
 
         ip += ipv4[0] + ipv4[1] + ':' + ipv4[2] + ipv4[3]
@@ -636,7 +659,6 @@ export class SRVRecord extends ResourceRecord {
   weight: number
 
   _readRData(wrapper: BufferWrapper) {
-    const _len = wrapper.readUInt16BE()
     this.priority = wrapper.readUInt16BE()
     this.weight = wrapper.readUInt16BE()
     this.port = wrapper.readUInt16BE()
@@ -692,34 +714,40 @@ export class NSECRecord extends ResourceRecord {
   existing: number[]
 
   _readRData(wrapper: BufferWrapper) {
-    const rdataLength = wrapper.readUInt16BE()
-    const rdataEnd = wrapper.tell() + rdataLength
-
     wrapper.readFQDN() // doesn't matter, ignored
-    const block = wrapper.readUInt8() // window block for rrtype bitfield
-    const len = wrapper.readUInt8() // number of octets in bitfield
 
-    // Ignore rrtypes over 255 (only implementing the restricted form)
-    // Bitfield length must always be < 32, otherwise skip parsing
-    if (block !== 0 || len > 32) return wrapper.seek(rdataEnd)
+    // one window of 256 rrtypes after another, up to the end of the rdata
+    while (wrapper.remaining() > 0) {
+      const block = wrapper.readUInt8() // window block for rrtype bitfield
+      const len = wrapper.readUInt8() // number of octets in bitfield
 
-    // NSEC rrtype bitfields can be up to 256 bits (32 bytes), BUT
-    // - js bitwise operators are only do 32 bits
-    // - node's buffer.readIntBE() can only read up to 6 bytes
-    //
-    // So here we're doing 1 byte of the field at a time
-    //
-    for (let maskNum = 0; maskNum < len; maskNum++) {
-      const mask = wrapper.readUInt8()
-      if (mask === 0) continue
+      // RFC 4034 4.1.2: a bitfield is 1 to 32 octets
+      if (len < 1 || len > 32) throw new Error(`NSEC bitfield of ${len} octets`)
 
-      for (let bit = 0; bit < 8; bit++) {
-        if (mask & (1 << bit)) {
-          // rrtypes in bitfields are in network bit order
-          // 01000000 => 1 === RType.A (bit 6)
-          // 00000000 00000000 00000000 00001000 => 28 === RType.AAAA (bit 3)
-          const rrtype = 8 * maskNum + (7 - bit)
-          this.existing.push(rrtype)
+      // Ignore rrtypes over 255 (only implementing the restricted form)
+      if (block !== 0) {
+        wrapper.skip(len)
+        continue
+      }
+
+      // NSEC rrtype bitfields can be up to 256 bits (32 bytes), BUT
+      // - js bitwise operators are only do 32 bits
+      // - node's buffer.readIntBE() can only read up to 6 bytes
+      //
+      // So here we're doing 1 byte of the field at a time
+      //
+      for (let maskNum = 0; maskNum < len; maskNum++) {
+        const mask = wrapper.readUInt8()
+        if (mask === 0) continue
+
+        for (let bit = 0; bit < 8; bit++) {
+          if (mask & (1 << bit)) {
+            // rrtypes in bitfields are in network bit order
+            // 01000000 => 1 === RType.A (bit 6)
+            // 00000000 00000000 00000000 00001000 => 28 === RType.AAAA (bit 3)
+            const rrtype = 8 * maskNum + (7 - bit)
+            this.existing.push(rrtype)
+          }
         }
       }
     }
@@ -730,8 +758,9 @@ export class NSECRecord extends ResourceRecord {
     const rrtypes = [...new Set(this.existing)].filter((x) => x <= 255)
 
     // Same problems as _readRData, 32 bit operators and can't write big ints,
-    // so bitfields are broken up into 1 byte segments and handled one at a time
-    const len = !rrtypes.length ? 0 : Math.ceil(Math.max(...rrtypes) / 8)
+    // so bitfields are broken up into 1 byte segments and handled one at a time.
+    // The highest rrtype is in the last segment: 16 needs 3 of them.
+    const len = !rrtypes.length ? 0 : Math.floor(Math.max(...rrtypes) / 8) + 1
     const masks = Array(len).fill(0)
 
     rrtypes.forEach((rrtype) => {
@@ -781,19 +810,22 @@ export class UnknownResourceRecord extends ResourceRecord {
   }
 
   rdata: Buffer
-  RData!: Buffer
+
+  /** @deprecated The same as `rdata`, which a clone keeps. */
+  get RData() {
+    return this.rdata
+  }
 
   _readRData(wrapper: BufferWrapper) {
-    const rdataLength = wrapper.readUInt16BE()
-    this.RData = wrapper.read(rdataLength)
+    this.rdata = wrapper.read(wrapper.remaining())
   }
 
   _writeRData(wrapper: BufferWrapper) {
-    wrapper.add(this.RData)
+    wrapper.add(this.rdata)
   }
 
   _hashRData() {
-    return hash(this.RData)
+    return hash(this.rdata)
   }
 
   _getRDataStr() {
@@ -802,7 +834,7 @@ export class UnknownResourceRecord extends ResourceRecord {
       return /[ -~]/.test(chr) ? chr : misc.color('.', 'grey')
     }
 
-    const chars = this.RData.toString().split('')
+    const chars = this.rdata.toString().split('')
     const str = chars.slice(0, 30).map(ascii).join('')
 
     return chars.length <= 30 ? str : str + '…'
