@@ -112,14 +112,23 @@ export class ServiceResolver extends StateMachine {
     resolved: {
       enter: () => {
         // [debug]: Service is resolved;
+        // Resolved again after a change that needed new records (a new
+        // target, say): listeners of the first 'resolved' learn it as an update.
+        const changed = this._reported !== undefined && this._reported !== this._snapshot()
+        this._reported = this._snapshot()
+
         this.emit('resolved')
+        if (changed) this.emit('updated')
       },
 
       incomingRecords: (records: ResourceRecord[]) => {
         const wasUpdated = this._processRecords(records)
 
         if (!this.isResolved()) this.transition('unresolved')
-        else if (wasUpdated) this.emit('updated')
+        else if (wasUpdated) {
+          this._reported = this._snapshot()
+          this.emit('updated')
+        }
       },
 
       reissue: (record: ReissueRecord) => {
@@ -334,10 +343,20 @@ export class ServiceResolver extends StateMachine {
       const left = this._interface.cache.find(
         new QueryRecord({ name: this.fullname, qtype: RType.SRV }),
         0
-      )
+      ) as SRVRecord[]
 
-      if (left && left.length) this.handle('incomingRecords', left)
-      else this.transition('stopped')
+      if (!left || !left.length) this.transition('stopped')
+      else if (!left.some((srv) => srv.port === this.port && srv.target === this.target)) {
+        // The SRV in use is gone: take the freshest one left (most TTL left),
+        // with the addresses of its target that are already cached, so a new
+        // target resolves at once.
+        const next = left.reduce((a, b) => (b.ttl > a.ttl ? b : a))
+        const addresses = [RType.A, RType.AAAA].flatMap((qtype) =>
+          this._interface.cache.find(new QueryRecord({ name: next.target, qtype }), 0)
+        )
+        this.handle('incomingRecords', [next, ...addresses])
+      }
+      // else the SRV in use is still cached and stays the service
     }
 
     if (isAddress) {
@@ -393,6 +412,13 @@ export class ServiceResolver extends StateMachine {
     if (AAAAs.length) AAAAs.forEach((AAAA) => this._processAddress(AAAA))
 
     return this._changed
+  }
+
+  /** The service data as last reported by 'resolved' or 'updated'. */
+  private _reported?: string
+
+  private _snapshot() {
+    return JSON.stringify([this.target, this.port, [...this.addresses].sort(), this.txtRaw])
   }
 
   /**

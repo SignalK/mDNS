@@ -239,12 +239,55 @@ describe('ServiceResolver', () => {
       sinon.stub(resolver, 'handle')
 
       const moved = new SRVRecord({ name: fullname, target: target, port: 8080 })
-      cache.find.returns([moved])
+      cache.find.onFirstCall().returns([moved])
+      cache.find.returns([])
 
       resolver._onExpired(SRV)
 
       expect(resolver.transition).to.not.have.been.called
       expect(resolver.handle).to.have.been.calledWith('incomingRecords', [moved])
+
+      cache.find.resetBehavior()
+    })
+
+    it('should keep the SRV in use if it is still cached', () => {
+      const { resolver, cache } = harness()
+      sinon.stub(resolver, 'transition')
+      sinon.stub(resolver, 'handle')
+      resolver.port = 9090
+      resolver.target = target
+
+      const older = new SRVRecord({ name: fullname, target: target, port: 8080 })
+      const inUse = new SRVRecord({ name: fullname, target: target, port: 9090 })
+      cache.find.returns([older, inUse])
+
+      resolver._onExpired(SRV)
+
+      expect(resolver.transition).to.not.have.been.called
+      expect(resolver.handle).to.not.have.been.called
+
+      cache.find.resetBehavior()
+    })
+
+    it('should fall back to the freshest SRV, with the cached addresses of its target', () => {
+      const { resolver, cache } = harness()
+      sinon.stub(resolver, 'transition')
+      sinon.stub(resolver, 'handle')
+      resolver.port = 8000
+      resolver.target = target
+
+      const stale = new SRVRecord({ name: fullname, target: 'Stale.local.', port: 7000, ttl: 10 })
+      const fresh = new SRVRecord({ name: fullname, target: 'Other.local.', port: 8000, ttl: 100 })
+      const address = new ARecord({ name: 'Other.local.', address: '3.3.3.3' })
+      cache.find.onFirstCall().returns([stale, fresh])
+      cache.find.onSecondCall().returns([address])
+      cache.find.returns([])
+
+      resolver._onExpired(SRV)
+
+      expect(resolver.transition).to.not.have.been.called
+      expect(resolver.handle).to.have.been.calledOnceWith('incomingRecords', [fresh, address])
+      expect(cache.find.secondCall.args[0]).to.include({ name: 'Other.local.', qtype: RType.A })
 
       cache.find.resetBehavior()
     })
@@ -680,6 +723,93 @@ describe('ServiceResolver', () => {
 
         expect(events).to.eql(['resolved', 'updated'])
         expect(resolver.addresses).to.eql(['2.2.2.2'])
+
+        cleanUp()
+      })
+
+      it('should not go back to an older port when the first SRV expires', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+
+        deliver([new SRVRecord({ name: fullname, target: target, port: 8080 })])
+        vi.advanceTimersByTime(200)
+
+        // less than 1s after 8080: the cache keeps 8080 next to 9090
+        deliver([new SRVRecord({ name: fullname, target: target, port: 9090 })])
+
+        // the first SRV (8000) expires 1s after the first cache-flush
+        vi.advanceTimersByTime(1100)
+
+        expect(events).to.eql(['resolved', 'updated', 'updated'])
+        expect(resolver.port).to.equal(9090)
+
+        cleanUp()
+      })
+
+      it('should report a fallback to an SRV with another target as an update', () => {
+        const { resolver, networkInterface } = harness()
+        const cache = new ExpiringRecordCollection()
+        networkInterface.cache = cache
+        const deliver = (records: ResourceRecord[]) => {
+          const packet = new Packet()
+          packet.setResponseBit()
+          packet.setAnswers(records)
+          NetworkInterface.prototype._addToCache.call(networkInterface, packet)
+          networkInterface.emit('answer', packet)
+        }
+        const events: string[] = []
+        resolver.on('resolved', () => events.push('resolved'))
+        resolver.on('updated', () => events.push('updated'))
+
+        resolver.start()
+        deliver([SRV, TXT, A, AAAA])
+        vi.advanceTimersByTime(200)
+
+        // a short-lived SRV for another target, less than 1s after the first:
+        // the cache keeps the first SRV next to it
+        const other = 'Other.local.'
+        deliver([
+          new SRVRecord({ name: fullname, target: other, port: 8000, ttl: 1 }),
+          new ARecord({ name: other, address: '3.3.3.3' })
+        ])
+        expect(resolver.target).to.equal(other)
+
+        // it expires and the first SRV, with its cached addresses, is the service again
+        vi.advanceTimersByTime(1100)
+
+        expect(events).to.eql(['resolved', 'updated', 'updated'])
+        expect(resolver.state).to.equal('resolved')
+        expect(resolver.target).to.equal(target)
+        expect(resolver.addresses).to.have.members(['1.1.1.1', '::1'])
+
+        resolver.stop()
+        cache.clear()
+      })
+
+      it('should report a new target that resolves later as an update', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+        const renamed = 'Renamed.local.'
+
+        // the new target's address is not known yet
+        deliver([new SRVRecord({ name: fullname, target: renamed, port: 8000 })])
+        expect(resolver.state).to.equal('unresolved')
+
+        deliver([new ARecord({ name: renamed, address: '2.2.2.2' })])
+
+        expect(events).to.eql(['resolved', 'resolved', 'updated'])
+        expect(resolver.state).to.equal('resolved')
+        expect(resolver.target).to.equal(renamed)
+
+        cleanUp()
+      })
+
+      it('should not report an update when it resolves again to the same data', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+
+        resolver.transition('unresolved')
+        deliver([SRV, TXT, A, AAAA])
+
+        expect(events).to.eql(['resolved', 'resolved'])
+        expect(resolver.state).to.equal('resolved')
 
         cleanUp()
       })
