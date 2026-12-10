@@ -1185,6 +1185,24 @@ describe('NetworkInterface', function () {
       expect(networkInterface.cache.has(printer)).to.be.false
     })
 
+    it('should not count queries on a named interface when another link has its subnet', () => {
+      // Linux hands the group packets of every link to each socket in the group
+      stub.returns({
+        ...twoNetworks,
+        eth1: [
+          { address: '192.168.1.6', family: 'IPv4', netmask: '255.255.255.0', internal: false }
+        ]
+      })
+      const named = new NetworkInterface('Wi-Fi', '192.168.1.5')
+      ;(named as any)._subnets = (named as any)._ownSubnets() // as when bound
+      const networkInterface = heard(named)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
     it('should stop waiting for answers when the interface stops', () => {
       const networkInterface = heard()
 

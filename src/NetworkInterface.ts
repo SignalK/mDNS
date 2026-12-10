@@ -740,12 +740,17 @@ export class NetworkInterface extends EventEmitter {
   }
 
   /**
-   * The network a packet came from. A named interface takes packets from its
-   * own networks only; the shared one from every network of the host, and a
-   * query there is heard only by the hosts on its own network.
+   * The network a packet came from, as far as its address tells: a query is
+   * heard only by the hosts on its own network. A named interface takes
+   * packets from its own networks only, yet on Linux its socket also gets the
+   * group packets of the host's other links (IP_MULTICAST_ALL). If another
+   * link uses the same subnet, the address names no link, as on the shared
+   * interface.
    */
   private _networkOf(address: string) {
-    return this._named ? this._id : networkOf(address)
+    const network = networkOf(address)
+    if (!this._named) return network
+    return network === this._id ? this._id : undefined
   }
 
   hasRecentlySent(record: ResourceRecord, range = 1) {
