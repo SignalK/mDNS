@@ -433,35 +433,36 @@ export class ServiceResolver extends StateMachine {
     }
 
     // check interface caches for answers first
-    this._checkCache(questions)
+    const unanswered = this._checkCache(questions)
 
-    // send out queries for what is still unanswered
-    // (_checkCache may have removed all/some questions from the list)
-    if (questions.length) this._sendQueries(questions)
+    // send out queries for what is still unanswered, unless the cache answers
+    // already resolved the service: an IPv4-only device never answers the AAAA
+    // question, and a query started now would keep asking while resolved
+    if (unanswered.length && !this.isResolved()) this._sendQueries(unanswered)
   }
 
   /**
    * Checks the cache for missing records. Tells the fsm to handle new records
-   * if it finds anything
+   * if it finds anything. Returns the questions the cache has no answer for.
    */
   _checkCache(questions: Question[]) {
     // [debug]: Checking cache for needed records;
 
     const answers: ResourceRecord[] = []
 
-    // check cache for answers to each question
-    questions.forEach((question, index) => {
+    // check cache for answers to each question, keep the unanswered ones
+    const unanswered = questions.filter((question) => {
       const results = this._interface.cache.find(new QueryRecord(question))
+      if (!results || !results.length) return true
 
-      if (results && results.length) {
-        // remove answered questions from list
-        questions.splice(index, 1)
-        answers.push(...results)
-      }
+      answers.push(...results)
+      return false
     })
 
     // process any found records
     if (answers.length) this.handle('incomingRecords', answers)
+
+    return unanswered
   }
 
   /**

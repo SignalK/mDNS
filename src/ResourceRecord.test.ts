@@ -29,6 +29,28 @@ describe('ResourceRecord', function () {
     return new BufferWrapper(buffer)
   }
 
+  // a record as on the wire, with the given rdata, and an A record after it
+  function wireRecord(rrtype: number, rdata: Buffer) {
+    const wrapper = new BufferWrapper()
+    wrapper.writeFQDN('Test.')
+    wrapper.writeUInt16BE(rrtype)
+    wrapper.writeUInt16BE(RClass.IN)
+    wrapper.writeUInt32BE(4500)
+    wrapper.writeUInt16BE(rdata.length)
+    wrapper.add(rdata)
+    const end = wrapper.tell()
+
+    new ARecord({ name: 'Next.', address: '192.168.1.7' }).writeTo(wrapper)
+
+    return { wrapper: new BufferWrapper(wrapper.unwrap()), end }
+  }
+
+  function fqdn(name: string) {
+    const wrapper = new BufferWrapper()
+    wrapper.writeFQDN(name)
+    return wrapper.unwrap()
+  }
+
   describe('#constructor', function () {
     it('should throw an error, use ::fromBuffer instead', function () {
       expect(() => new (ResourceRecord as any)()).to.throw(Error)
@@ -82,6 +104,16 @@ describe('ResourceRecord', function () {
           isUnique: true,
           address: '169.254.22.58'
         })
+      })
+
+      it('should skip a record whose rdata is not 4 bytes and go on after it', function () {
+        for (const rdata of [Buffer.from([192, 168]), Buffer.from([192, 168, 1, 7, 9])]) {
+          const { wrapper, end } = wireRecord(RType.A, rdata)
+
+          expect(ResourceRecord.fromBuffer(wrapper), `${rdata.length} bytes`).to.be.undefined
+          expect(wrapper.tell()).to.equal(end)
+          expect(ResourceRecord.fromBuffer(wrapper)).to.include({ address: '192.168.1.7' })
+        }
       })
     })
   })
@@ -299,6 +331,23 @@ describe('ResourceRecord', function () {
         expect(txtRecord.txt).to.eql({ key: true })
         expect(txtRecord.txtRaw).to.eql({ key: true })
       })
+
+      it('should skip empty strings and read up to the end of the rdata', function () {
+        const rdata = Buffer.from('\x03a=1\x00\x03b=2\x00')
+        const { wrapper, end } = wireRecord(RType.TXT, rdata)
+
+        const record = ResourceRecord.fromBuffer(wrapper) as TXTRecord
+
+        expect(record.txt).to.eql({ a: '1', b: '2' })
+        expect(wrapper.tell()).to.equal(end)
+      })
+
+      it('should skip a record whose last string runs past the end of the rdata', function () {
+        const { wrapper, end } = wireRecord(RType.TXT, Buffer.from('\x03a=1\x05b=2'))
+
+        expect(ResourceRecord.fromBuffer(wrapper)).to.be.undefined
+        expect(wrapper.tell()).to.equal(end)
+      })
     })
   })
 
@@ -341,6 +390,15 @@ describe('ResourceRecord', function () {
           isUnique: true,
           address: 'fe80::c5b:7534:952d:163a'
         })
+      })
+    })
+
+    describe('#_writeRData', function () {
+      it('should write an IPv4-mapped address', function () {
+        const wrapper = new BufferWrapper()
+        new AAAARecord({ name: 'Test.', address: '::ffff:192.168.1.1' })._writeRData(wrapper)
+
+        expect(wrapper.unwrap().toString('hex')).to.equal('00000000000000000000ffffc0a80101')
       })
     })
   })
@@ -507,9 +565,23 @@ describe('ResourceRecord', function () {
 
         const record = ResourceRecord.fromBuffer(wrapper)
 
-        const nsecRecord = record as NSECRecord
-        expect(nsecRecord.existing).to.be.empty
+        expect(record).to.be.undefined
         expect(wrapper.tell()).to.equal(finalPos)
+      })
+
+      it('should read every window and keep window 0', function () {
+        const rdata = Buffer.concat([
+          fqdn('Test.'),
+          Buffer.from([0, 1, 0x40]), // window 0: A
+          Buffer.from([1, 1, 0x40]), // window 1: type 257
+          Buffer.from([2, 2, 0, 0x80]) // window 2: type 520
+        ])
+        const { wrapper, end } = wireRecord(RType.NSEC, rdata)
+
+        const record = ResourceRecord.fromBuffer(wrapper) as NSECRecord
+
+        expect(record.existing).to.eql([RType.A])
+        expect(wrapper.tell()).to.equal(end)
       })
     })
 
@@ -519,6 +591,30 @@ describe('ResourceRecord', function () {
         const record = new NSECRecord({ name: 'Empty' })
 
         expect(() => record._writeRData(wrapper)).to.not.throw(Error)
+      })
+
+      it('should write no window if `existing` is empty, and read it back', function () {
+        const record = new NSECRecord({ name: 'Empty.' })
+        const wrapper = new BufferWrapper()
+        record.writeTo(wrapper)
+
+        const parsed = ResourceRecord.fromBuffer(new BufferWrapper(wrapper.unwrap()))
+
+        expect(parsed).to.be.instanceof(NSECRecord)
+        expect((parsed as NSECRecord).existing).to.eql([])
+        expect(parsed!.equals(record)).to.be.true
+      })
+
+      it('should write a bitmap long enough for its highest type', function () {
+        for (const existing of [[RType.TXT], [RType.A, 8], [RType.SRV, RType.TXT]]) {
+          const record = new NSECRecord({ name: 'Test.', existing: [...existing] })
+          const wrapper = new BufferWrapper()
+          record.writeTo(wrapper)
+
+          const parsed = ResourceRecord.fromBuffer(new BufferWrapper(wrapper.unwrap()))
+
+          expect((parsed as NSECRecord)?.existing, String(existing)).to.eql(record.existing)
+        }
       })
     })
   })
@@ -594,7 +690,7 @@ describe('ResourceRecord', function () {
         const input = getFile(file)
         const output = new BufferWrapper()
 
-        const record = ResourceRecord.fromBuffer(input)
+        const record = ResourceRecord.fromBuffer(input)!
         record.writeTo(output)
 
         // if (debug.v.isEnabled) {
@@ -749,11 +845,51 @@ describe('ResourceRecord', function () {
       expect(clone.equals(unknown)).to.be.true // same data
       expect(clone).to.not.equal(unknown) // different object
     })
+
+    it('should keep the rdata of an unknown record', function () {
+      const input = getFile('HINFO-unknown.bin')
+      const parsed = ResourceRecord.fromBuffer(input)!
+
+      for (const record of [parsed, unknown]) {
+        const original = new BufferWrapper()
+        const copy = new BufferWrapper()
+        record.writeTo(original)
+        record.clone().writeTo(copy)
+
+        expect(copy.unwrap().equals(original.unwrap()), record.name).to.be.true
+      }
+
+      const other = new UnknownResourceRecord({
+        name: 'Unknown.type.',
+        rrtype: 127,
+        rdata: Buffer.from('other')
+      })
+      expect(other.equals(unknown)).to.be.false
+    })
   })
 
   describe('#updateWith', function () {
     const SRV = new SRVRecord({ name: 'SRV Record', target: 'box.local.' })
     const clone = SRV.clone()
+
+    it('should still take new rdata through the deprecated RData alias', function () {
+      const record = new UnknownResourceRecord({
+        name: 'Unknown.type.',
+        rrtype: 127,
+        rdata: Buffer.from('old')
+      })
+      const before = record.clone()
+
+      record.updateWith((r) => {
+        r.RData = Buffer.from('new')
+      })
+
+      const wrapper = new BufferWrapper()
+      record.writeTo(wrapper)
+      expect(record.rdata.toString()).to.equal('new')
+      expect(wrapper.unwrap().includes(Buffer.from('new'))).to.be.true
+      expect(record.equals(before)).to.be.false
+    })
 
     it('should update record and rehash', function () {
       SRV.updateWith(function (record) {
@@ -782,7 +918,7 @@ describe('ResourceRecord', function () {
       files.forEach((file) => {
         it(file, function () {
           const input = getFile(file)
-          const record = ResourceRecord.fromBuffer(input)
+          const record = ResourceRecord.fromBuffer(input)!
 
           record.toString() // dont throw
         })

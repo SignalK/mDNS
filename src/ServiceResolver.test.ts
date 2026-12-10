@@ -415,10 +415,44 @@ describe('ServiceResolver', () => {
     it('should check networkInterface caches for answers first', () => {
       const { resolver, query, cache } = harness()
 
-      cache.find.returns([A])
+      cache.find.callsFake((question) => (question.qtype === RType.A ? [A] : []))
+      resolver.start([PTR, SRV])
+
+      // A came from the cache, TXT and AAAA are still missing. Handling the
+      // cached A asks again, and the last query replaces the earlier one.
+      expect(query.add.lastCall.args[0]).to.eql([
+        { name: fullname, qtype: RType.TXT },
+        { name: target, qtype: RType.AAAA }
+      ])
+
+      cache.find.resetBehavior()
+    })
+
+    it('should not keep asking for AAAA once the cache resolved the service', () => {
+      const { resolver, query, cache } = harness()
+
+      cache.find.callsFake((question) => (question.qtype === RType.A ? [A] : []))
       resolver.start([PTR, SRV, TXT])
 
-      expect(query.add).to.have.been.calledWithMatch([{ name: target, qtype: RType.AAAA }])
+      expect(resolver.state).to.equal('resolved')
+      expect(query.add).to.not.have.been.called
+
+      cache.find.resetBehavior()
+    })
+
+    it('should not ask for any record it found in the cache', () => {
+      const { resolver, query, cache } = harness()
+
+      cache.find.callsFake((question) => {
+        if (question.qtype === RType.A) return [A]
+        if (question.qtype === RType.AAAA) return [AAAA]
+        return []
+      })
+      resolver.start([PTR, SRV, TXT])
+
+      expect(resolver.state).to.equal('resolved')
+      expect(resolver.addresses).to.eql(['1.1.1.1', '::1'])
+      expect(query.add).to.not.have.been.called
 
       cache.find.resetBehavior()
     })

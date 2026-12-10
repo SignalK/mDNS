@@ -194,6 +194,43 @@ describe('ExpiringRecordCollection', function () {
       vi.advanceTimersByTime(500) // delete should have fired
       expect(collection.size).to.equal(0)
     })
+
+    it('should delete in 1s after all reissue timers have fired', () => {
+      const record = new PTRRecord({ name: 'PTR', PTRDName: 'late', ttl: 100 })
+      const collection = new ExpiringRecordCollection([record])
+
+      vi.advanceTimersByTime(97_500) // past the reissue at 95-97% of the TTL
+      collection.setToExpire(record)
+      vi.advanceTimersByTime(1000)
+
+      expect(collection.has(record)).to.be.false
+    })
+
+    it('should expire a goodbye that arrives late in the TTL', () => {
+      const record = new PTRRecord({ name: 'PTR', PTRDName: 'late', ttl: 100 })
+      const goodbye = new PTRRecord({ name: 'PTR', PTRDName: 'late', ttl: 0 })
+      const collection = new ExpiringRecordCollection([record])
+
+      vi.advanceTimersByTime(97_500)
+      collection.add(goodbye)
+      vi.advanceTimersByTime(1000)
+
+      expect(collection.has(record)).to.be.false
+    })
+
+    it('should expire a record again after it was re-added', () => {
+      const collection = new ExpiringRecordCollection([PTR])
+
+      collection.setToExpire(PTR)
+      vi.advanceTimersByTime(500)
+      collection.add(PTR) // heard again: back to its full TTL
+      vi.advanceTimersByTime(1000)
+      expect(collection.has(PTR)).to.be.true
+
+      collection.setToExpire(PTR)
+      vi.advanceTimersByTime(1000)
+      expect(collection.has(PTR)).to.be.false
+    })
   })
 
   describe('#flushRelated()', function () {
@@ -225,6 +262,20 @@ describe('ExpiringRecordCollection', function () {
       collection.flushRelated(TXT)
 
       expect(collection.setToExpire).to.not.have.been.called
+    })
+
+    it('should expire related records in 1s late in their TTL', () => {
+      const old = new SRVRecord({ name: 'SRV', target: 'old', ttl: 100 })
+      const replacement = new SRVRecord({ name: 'SRV', target: 'new', ttl: 100 })
+      const collection = new ExpiringRecordCollection([old])
+
+      vi.advanceTimersByTime(97_500) // past the reissue at 95-97% of the TTL
+      collection.flushRelated(replacement)
+      collection.add(replacement)
+      vi.advanceTimersByTime(1000)
+
+      expect(collection.has(old)).to.be.false
+      expect(collection.has(replacement)).to.be.true
     })
 
     it('should *not* flush with non-unique records', () => {

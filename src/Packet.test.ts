@@ -11,6 +11,7 @@ import { BufferWrapper } from './BufferWrapper.js'
 import {
   AAAARecord,
   ARecord,
+  NSECRecord,
   PTRRecord,
   ResourceRecord,
   SRVRecord,
@@ -648,6 +649,93 @@ describe('Packet', () => {
       const query = Buffer.from('000000000001000000000000c00c00010001', 'hex')
 
       expect(new Packet(query).isValid()).to.be.false
+    })
+  })
+
+  describe('with a record whose rdata does not fit its rdlength', () => {
+    function fqdn(name: string) {
+      const wrapper = new BufferWrapper()
+      wrapper.writeFQDN(name)
+      return wrapper.unwrap()
+    }
+
+    // an authoritative response with the given answers, each as name, type and rdata
+    function wire(...answers: [string, number, Buffer][]) {
+      const header = Buffer.from([0, 0, 0x84, 0, 0, 0, 0, answers.length, 0, 0, 0, 0])
+      const records = answers.map(([name, rrtype, rdata]) => {
+        const fixed = Buffer.alloc(10)
+        fixed.writeUInt16BE(rrtype, 0)
+        fixed.writeUInt16BE(0x8001, 2) // IN, cache flush
+        fixed.writeUInt32BE(120, 4)
+        fixed.writeUInt16BE(rdata.length, 8)
+        return Buffer.concat([fqdn(name), fixed, rdata])
+      })
+      return Buffer.concat([header, ...records])
+    }
+
+    const response = (...answers: [string, number, Buffer][]) => new Packet(wire(...answers))
+
+    const A: [string, number, Buffer] = ['h.local.', RType.A, Buffer.from([192, 168, 1, 7])]
+    const strings = (...strs: string[]) =>
+      Buffer.concat(strs.map((str) => Buffer.concat([Buffer.from([str.length]), Buffer.from(str)])))
+
+    it('should read an NSEC record with a second window and the record after it', () => {
+      const nsec = Buffer.concat([
+        fqdn('h.local.'),
+        Buffer.from([0, 4, 0x40, 0, 0, 0x08]), // window 0: A, AAAA
+        Buffer.from([1, 1, 0x40]) // window 1: type 257
+      ])
+      const packet = response(['h.local.', RType.NSEC, nsec], A)
+
+      expect(packet.isValid()).to.be.true
+      expect((packet.answers[0] as NSECRecord).existing).to.eql([RType.A, RType.AAAA])
+      expect(packet.answers[1]).to.include({ name: 'h.local.', address: '192.168.1.7' })
+    })
+
+    it('should drop an A record with a short rdata, but not the record after it', () => {
+      const packet = response(['h.local.', RType.A, Buffer.from([192, 168])], A)
+
+      expect(packet.isValid()).to.be.true
+      expect(packet.answers).to.have.lengthOf(1)
+      expect(packet.answers[0]).to.include({ name: 'h.local.', address: '192.168.1.7' })
+    })
+
+    it('should drop an SRV record with bytes after its target, but not the record after it', () => {
+      const srv = Buffer.concat([
+        Buffer.from([0, 0, 0, 0, 0, 80]),
+        fqdn('h.local.'),
+        Buffer.from([1, 2])
+      ])
+      const packet = response(['i._http._tcp.local.', RType.SRV, srv], A)
+
+      expect(packet.isValid()).to.be.true
+      expect(packet.answers).to.have.lengthOf(1)
+      expect(packet.answers[0]).to.include({ name: 'h.local.', address: '192.168.1.7' })
+    })
+
+    it('should drop a malformed NSEC record, but not the packet (RFC 6762 6.1)', () => {
+      const nsec = Buffer.concat([fqdn('h.local.'), Buffer.from([0, 40]), Buffer.alloc(40)])
+      const packet = response(['h.local.', RType.NSEC, nsec], A)
+
+      expect(packet.isValid()).to.be.true
+      expect(packet.answers).to.have.lengthOf(1)
+      expect(packet.answers[0]).to.include({ name: 'h.local.', address: '192.168.1.7' })
+    })
+
+    it('should read a TXT record past an empty string, and the record after it', () => {
+      const txt = Buffer.concat([strings('a=1'), Buffer.from([0]), strings('b=2')])
+      const packet = response(['i._http._tcp.local.', RType.TXT, txt], A)
+
+      expect(packet.isValid()).to.be.true
+      expect((packet.answers[0] as TXTRecord).txt).to.eql({ a: '1', b: '2' })
+      expect(packet.answers[1]).to.include({ name: 'h.local.', address: '192.168.1.7' })
+    })
+
+    it('should be invalid when an rdata runs past the end of the packet', () => {
+      const HINFO = 13 // read as an unknown record
+      const buffer = wire(['h.local.', HINFO, Buffer.alloc(100)])
+
+      expect(new Packet(buffer.subarray(0, buffer.length - 50)).isValid()).to.be.false
     })
   })
 })
