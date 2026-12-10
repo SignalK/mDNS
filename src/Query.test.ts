@@ -243,6 +243,47 @@ describe('Query', () => {
       expect(onTimeout).to.have.been.calledOnce
     })
 
+    it('should still send the first query after a stalled event loop', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      const onTimeout = sinon.spy()
+      query.on('timeout', onTimeout)
+      query.continuous(false).setTimeout(2000).add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(120) // the first query is sent
+      networkInterface.send.resetHistory()
+
+      query._restart()
+
+      // the event loop stalls for 10s before the 20-120 ms delay runs out
+      vi.setSystemTime(Date.now() + 10 * 1000)
+      vi.advanceTimersByTime(120)
+      expect(networkInterface.send).to.have.been.calledOnce
+
+      // and the timeout started with it
+      vi.advanceTimersByTime(2000)
+      expect(onTimeout).to.have.been.calledOnce
+    })
+
+    it('should not send a first query queued before a stop', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      query.add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(120)
+      networkInterface.send.resetHistory()
+
+      query._restart()
+      query.stop()
+      vi.advanceTimersByTime(120)
+
+      expect(networkInterface.send).to.not.have.been.called
+    })
+
     it('should not do anything if already stopped', () => {
       const networkInterface = Fake.NetworkInterface()
       const offswitch = Fake.EventEmitter()
