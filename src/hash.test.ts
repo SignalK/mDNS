@@ -6,6 +6,12 @@ const stringify = hash.stringify
 
 describe('hash', function () {
   describe('stringify()', function () {
+    it('should hash objects whose keys differ only in case the same', function () {
+      expect(hash({ toString: true, Z: true })).to.equal(hash({ tostring: true, z: true }))
+      expect(hash({ B: 1, a: 2 })).to.equal(hash({ b: 1, A: 2 }))
+      expect(hash({ B: 1, a: 2 })).to.not.equal(hash({ b: 2, A: 1 }))
+    })
+
     it('should handle objects with their own toString or valueOf', function () {
       expect(() => hash({ toString: true, valueOf: null })).to.not.throw()
       expect(hash({ toString: true })).to.not.equal(hash({ valueOf: true }))
