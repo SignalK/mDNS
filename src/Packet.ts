@@ -285,30 +285,35 @@ export class Packet {
    * 17), keeping the order of its records. A packet that fits is returned as
    * it is, and a single record bigger than the limit goes alone.
    *
-   * - A query sends its questions with the known answers that fit, then the
-   *   other known answers in packets without questions. All but the last
-   *   packet have the TC bit set (section 7.2).
+   * - A query sends its questions, as many per packet as fit, then its known
+   *   answers, the first ones with the last questions and the rest in packets
+   *   without questions. All but the last packet have the TC bit set
+   *   (section 7.2).
    * - A response sends each answer with those of its additionals that fit.
    *   TC stays zero (section 18.5).
    * - A legacy unicast response (one with questions) is a conventional DNS
-   *   response and can only be one packet: the answers that fit, then the
-   *   additionals that fit, with TC set if answers were left out.
+   *   response and can only be one packet: the questions that fit, then the
+   *   answers that fit, then the additionals that fit, with TC set if
+   *   questions or answers were left out. A conventional querier asks one
+   *   question, so in practice only answers are cut.
    * - A probe stays whole: tiebreaking (section 8.2.1) compares all records of
    *   a name, and a probe holds the records of one name.
    */
   split(limit = MAX_PACKET_SIZE): Packet[] {
     if (this.isProbe() || this.toBuffer().length <= limit) return [this]
 
+    // one record per group, so that each joins a packet only while it fits
+    const questions = this.questions.map((question) => ({ questions: [question] }))
     const answers = this.answers.map((answer) => ({ answers: [answer] }))
 
     if (this.isQuery()) {
-      const packets = pack(this.header, limit, [{ questions: this.questions }, ...answers])
+      const packets = pack(this.header, limit, [...questions, ...answers])
       packets.forEach((packet, i) => (packet.header.TC = i < packets.length - 1 ? 1 : 0))
       return packets
     }
 
     if (this.questions.length) {
-      const [first, ...cut] = pack(this.header, limit, [{ questions: this.questions }, ...answers])
+      const [first, ...cut] = pack(this.header, limit, [...questions, ...answers])
       const [packet] = pack(this.header, limit, [
         { questions: first.questions, answers: first.answers, additionals: this.additionals }
       ])

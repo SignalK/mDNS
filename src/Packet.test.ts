@@ -461,6 +461,44 @@ describe('Packet', () => {
       })
     })
 
+    // 30 questions with distinct 63-byte labels are more than one packet holds
+    const manyQuestions = Array.from(
+      { length: 30 },
+      (_, i) => new QueryRecord({ name: `${String(i).padStart(2, '0')}${'q'.repeat(61)}.local.` })
+    )
+
+    it('should spread questions that do not fit in one packet over several', () => {
+      const packet = new Packet()
+      packet.setQuestions(manyQuestions)
+      packet.setAnswers(knownAnswers.slice(0, 5))
+      expect(packet.toBuffer().length).to.be.above(MAX_PACKET_SIZE)
+
+      const packets = packet.split()
+
+      expect(packets.length).to.be.above(1)
+      expectFits(packets)
+      expect(packets.flatMap((p) => p.questions)).to.eql(manyQuestions)
+      expect(packets.flatMap((p) => p.answers)).to.eql(knownAnswers.slice(0, 5))
+      expect(packets.map((p) => p.header.TC)).to.eql([...packets.slice(1).map(() => 1), 0])
+    })
+
+    it('should keep a legacy unicast response with too many questions within the limit', () => {
+      const packet = new Packet()
+      packet.header.ID = 4321
+      packet.setResponseBit()
+      packet.setQuestions(manyQuestions)
+      packet.setAnswers(addresses.slice(0, 1))
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expectFits(packets)
+      expect(packets[0].header.TC).to.equal(1)
+      const { questions } = packets[0]
+      expect(questions.length).to.be.within(1, manyQuestions.length - 1)
+      expect(questions).to.eql(manyQuestions.slice(0, questions.length))
+    })
+
     it('should cut a legacy unicast response to one packet with TC set', () => {
       const question = new QueryRecord({ name: host, qtype: RType.AAAA })
 
