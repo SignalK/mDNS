@@ -20,7 +20,7 @@ describe('DisposableInterface', function () {
     ],
     'Wi-Fi': [
       { address: 'fe80::7b30:7b30:7b30:7b30', family: 'IPv6', internal: false },
-      { address: '192.168.1.5', family: 'IPv4', internal: false }
+      { address: '192.168.1.5', family: 'IPv4', netmask: '255.255.255.0', internal: false }
     ],
     Loopback: [
       { address: '::1', family: 'IPv6', internal: true },
@@ -87,6 +87,17 @@ describe('DisposableInterface', function () {
         networkInterface._onMessage(reply.toBuffer(), <any>{ address: '192.168.1.9', port: 5353 })
 
         expect(onAnswer.calledOnce).to.be.true
+      })
+
+      it(`should drop a reply from another network on ${name ?? 'INADDR_ANY'}`, function () {
+        const { networkInterface } = harness(name)
+        const onAnswer = sinon.spy()
+        networkInterface.on('answer', onAnswer)
+
+        networkInterface._onMessage(reply.toBuffer(), <any>{ address: '203.0.113.9', port: 5353 })
+
+        expect(onAnswer.called).to.be.false
+        expect(networkInterface.cache.size).to.equal(0)
       })
     }
   })

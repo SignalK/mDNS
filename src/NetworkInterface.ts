@@ -30,11 +30,14 @@ const TRANSIENT_SEND_ERRORS = new Set([
 ])
 
 /**
- * Whether the shared interface may send a unicast response to this address
- * (RFC 6762, section 11). It does not know where the query arrived, so:
- * loopback, link-local, or any address on a network one of the host's
- * interfaces is directly attached to. A querier elsewhere has to discard our
- * response anyway, so a private range alone (10/8, fc00::/7, ...) is not enough.
+ * Whether an address is on the local link of the shared interface (RFC 6762,
+ * sections 6 and 11): it takes packets from and sends unicast responses to
+ * these only. It does not know where a packet arrived, so: loopback,
+ * link-local, or any address on a network one of the host's interfaces is
+ * directly attached to, which includes the host's own addresses. A querier
+ * elsewhere has to discard our response anyway, so a private range alone
+ * (10/8, fc00::/7, ...) is not enough. The host's addresses are read each
+ * time, so a network the host just joined or left counts at once.
  *
  * ::1, fe80::/10, 127.0.0.0/8, 169.254.0.0/16, directly attached networks
  */
@@ -574,10 +577,11 @@ export class NetworkInterface extends EventEmitter {
   /**
    * Whether an address belongs to this interface. Sockets on the mDNS port
    * receive the group's packets from every interface of the host, so a named
-   * interface takes packets from, and answers to, only its own networks.
+   * interface takes packets from, and answers to, only its own networks. The
+   * shared interface takes packets from the local link (see _isFromLocalLink).
    */
   private _isOnOwnNetwork(address: string) {
-    if (!this._named) return true
+    if (!this._named) return this._isFromLocalLink(address)
 
     if (isIPv4(address)) {
       const ip = ipv4ToInt(address)
@@ -591,6 +595,35 @@ export class NetworkInterface extends EventEmitter {
     const ip = ipv6ToBigInt(address)
     return this._subnets6.some(({ network, mask }) => (ip & mask) === (network & mask))
   }
+
+  /**
+   * Whether a packet the shared interface received came from the local link
+   * (RFC 6762, section 11). Section 11 counts a packet sent to 224.0.0.251 or
+   * ff02::fb as local whatever its source, and checks the source only of one
+   * sent by unicast. Node does not tell the two apart, so each family gets
+   * one rule:
+   *
+   * - IPv4 is taken from any source. That keeps devices working that share
+   *   the link with an unrelated or broken address, the case section 11 names.
+   *   Unicast from off the link rarely reaches a host behind NAT.
+   * - IPv6 sources must be link-local or on an on-link prefix. Every IPv6
+   *   interface has a link-local address, and a sender picks it as the source
+   *   for the link-scope ff02::fb (RFC 6724, rule 2), so a neighbour passes
+   *   even with an unrelated global address. Global IPv6 addresses are often
+   *   reachable from outside, and accepting any source would let a remote
+   *   host send spoofed answers by unicast, the attack section 11 is there
+   *   to stop.
+   *
+   * An interface that does not join the group only gets unicast and checks
+   * both families.
+   */
+  private _isFromLocalLink(address: string) {
+    if (this._joinsGroup && isIPv4(address)) return true
+    return isLocal(address)
+  }
+
+  /** Whether the sockets join the mDNS group (a disposable interface does not) */
+  protected _joinsGroup = true
 
   private _isOwnZone(zone: string) {
     const own = Platform.getNetworkInterfaces()[this._id] ?? []
