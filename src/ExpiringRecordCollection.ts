@@ -60,6 +60,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._networks = {} // record.hash: network the record was last heard on
     this._unanswered = new Map() // record.hash: queries its owner has not answered
     this._poofTimers = new TimerContainer() // record.hash: end of the wait for an answer
+    this._expiring = new Set() // record.hash of records set to expire in 1s
 
     this.size = 0
     if (records) this.addEach(records)
@@ -74,6 +75,7 @@ export class ExpiringRecordCollection extends EventEmitter {
   private _networks: Record<string, string>
   private _unanswered: Map<string, { queries: number; last: number }>
   private _poofTimers: TimerContainer
+  private _expiring: Set<string>
   size = 0
 
   /**
@@ -105,6 +107,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._related[group].add(id)
     this._insertionTime[id] = Date.now()
     this._timerContainers[id] = new TimerContainer()
+    this._expiring.delete(id)
 
     if (fromThisHost) this._fromThisHost.add(id)
     else this._fromThisHost.delete(id)
@@ -178,6 +181,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._fromThisHost.delete(id)
     delete this._networks[id]
     this._stopWaiting(id)
+    this._expiring.delete(id)
 
     if (this._related[group]) this._related[group].delete(id)
 
@@ -205,6 +209,7 @@ export class ExpiringRecordCollection extends EventEmitter {
     this._networks = {}
     this._unanswered.clear()
     this._poofTimers.clear()
+    this._expiring.clear()
   }
 
   /**
@@ -214,13 +219,15 @@ export class ExpiringRecordCollection extends EventEmitter {
     // can't expire unknown records
     if (!this.has(record)) return
 
-    // don't reset expire timer if this gets called again, say due to
-    // repeated goodbyes. only one timer (expire) would be set in this case
-    if (this._timerContainers[record.hash].count() === 1) return
+    // don't reset the 1s timer when this gets called again, say due to
+    // repeated goodbyes. Counting timers is not enough: late in a record's TTL
+    // the reissue timers have fired and only its expire timer is left.
+    if (this._expiring.has(record.hash)) return
 
     // [debug.verbose]: #setToExpire(): ${record}
     // [debug.verbose]:             on: ${this._desc}
 
+    this._expiring.add(record.hash)
     this._timerContainers[record.hash].clear()
     this._timerContainers[record.hash].set(() => this.delete(record), ONE_SECOND)
   }
