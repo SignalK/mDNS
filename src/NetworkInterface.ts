@@ -189,6 +189,10 @@ export class NetworkInterface extends EventEmitter {
   private _networkHandler = () => this._onNetworkChange()
   cache: ExpiringRecordCollection
   private _history: ExpiringRecordCollection
+  // which response last multicast each record, by record hash, for as long as
+  // the history holds the record
+  private _sentBy = new Map<string, string | undefined>()
+  private _forgetSender = (record: ResourceRecord) => this._sentBy.delete(record.hash)
 
   /**
    * outgoing packet buffers (debugging)
@@ -715,6 +719,14 @@ export class NetworkInterface extends EventEmitter {
   }
 
   /**
+   * Which response last multicast the record on this interface (the packet's
+   * sender), if it was sent and the sender was named.
+   */
+  lastSentBy(record: ResourceRecord) {
+    return this._sentBy.get(record.hash)
+  }
+
+  /**
    * Send the packet on each socket for this interface.
    * If no unicast destination address/port is given the packet is sent to the
    * multicast address/port.
@@ -757,7 +769,14 @@ export class NetworkInterface extends EventEmitter {
 
     if (packet.isAnswer() && !destination) {
       //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
-      this._history.addEach([...packet.answers, ...packet.additionals])
+      const records = [...packet.answers, ...packet.additionals]
+      this._history.addEach(records)
+
+      // history.clear() on stop drops this listener, so it is added again here
+      if (!this._history.listenerCount('expired')) this._history.on('expired', this._forgetSender)
+      records.forEach((record) => {
+        if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
+      })
     }
 
     const done = callback && misc.after_n(callback, sockets.length)
@@ -832,6 +851,7 @@ export class NetworkInterface extends EventEmitter {
 
     this.cache.clear()
     this._history.clear()
+    this._sentBy.clear()
 
     this._usingMe = 0
     this._isBound = false

@@ -65,6 +65,12 @@ export class Packet {
   }
 
   origin: NetworkPort
+
+  /**
+   * The response sending this packet, if any. The interface notes it for each
+   * record it multicasts, and the halves of a split packet keep it.
+   */
+  sender?: string
   header: PacketHeader = {
     ID: 0,
     QR: 0,
@@ -279,6 +285,7 @@ export class Packet {
 
     one.header = Object.assign({}, this.header)
     two.header = Object.assign({}, this.header)
+    one.sender = two.sender = this.sender
 
     if (this.isQuery()) {
       one.header.TC = 1
