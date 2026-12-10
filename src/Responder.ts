@@ -13,6 +13,7 @@ import { ResourceRecord } from './ResourceRecord.js'
 import { NetworkInterface } from './NetworkInterface.js'
 import type { Packet } from './Packet.js'
 import type { PTRRecord } from './ResourceRecord.js'
+import type { QueryRecord } from './QueryRecord.js'
 const ONE_SECOND = 1000
 
 // RFC 6762 7.2: wait 400-500 ms for the rest of a truncated query's known answers
@@ -584,37 +585,54 @@ export class Responder extends StateMachine {
     const key = `${packet.origin.address}:${packet.origin.port}`
     const pending = this._truncated.get(key)
 
-    // A truncated query's known answers continue in the packets that follow
-    // from the same host (RFC 6762 7.2), so wait for those before answering.
-    if (pending && !packet.questions.length) {
+    // A truncated query goes on in the packets that follow from the same host
+    // (RFC 6762 7.2): more known answers, and more questions when they did not
+    // all fit in one packet. All but the last of them have TC set.
+    if (pending?.open) {
+      pending.questions.push(...packet.questions)
       pending.knownAnswers.push(...packet.answers)
+      pending.open = !!packet.header.TC
       return
     }
 
+    // a new query from the same host: the last one is complete, answer it first
+    if (pending) this._answerTruncated(key)
+
     if (packet.header.TC) {
-      this._truncated.set(key, { packet, knownAnswers: [...packet.answers] })
+      this._truncated.set(key, {
+        packet,
+        questions: [...packet.questions],
+        knownAnswers: [...packet.answers],
+        open: true
+      })
 
       const delay =
         TRUNCATED_WAIT_MIN_MS + Math.random() * (TRUNCATED_WAIT_MAX_MS - TRUNCATED_WAIT_MIN_MS)
 
-      this._timers.set(
-        `truncated ${key}`,
-        () => {
-          const query = this._truncated.get(key)
-          this._truncated.delete(key)
-          if (query && this.state === 'responding') this._answer(query.packet, query.knownAnswers)
-        },
-        delay
-      )
+      this._timers.set(`truncated ${key}`, () => this._answerTruncated(key), delay)
       return
     }
 
     this._answer(packet, packet.answers)
   }
 
-  private _truncated = new Map<string, { packet: Packet; knownAnswers: ResourceRecord[] }>()
+  private _truncated = new Map<
+    string,
+    { packet: Packet; questions: QueryRecord[]; knownAnswers: ResourceRecord[]; open: boolean }
+  >()
 
-  private _answer(packet: Packet, answers: ResourceRecord[]) {
+  /** Answers a truncated query with all the questions and known answers it brought. */
+  private _answerTruncated(key: string) {
+    const query = this._truncated.get(key)
+    this._truncated.delete(key)
+    this._timers.clear(`truncated ${key}`)
+
+    if (query && this.state === 'responding') {
+      this._answer(query.packet, query.knownAnswers, query.questions)
+    }
+  }
+
+  private _answer(packet: Packet, answers: ResourceRecord[], questions = packet.questions) {
     const intf = this._interface
     const name = this._fullname
     const records = this._records
@@ -624,7 +642,7 @@ export class Responder extends StateMachine {
     const unicast: ResourceRecord[] = []
     const suppressed: ResourceRecord[] = []
 
-    packet.questions.forEach((question) => {
+    questions.forEach((question) => {
       // Check if negative responses are needed for this question, ie responder
       // controls the name but doesn't have rrtype XYZ record. send NSEC instead.
       const shouldAnswer = question.name.toUpperCase() === name.toUpperCase()
