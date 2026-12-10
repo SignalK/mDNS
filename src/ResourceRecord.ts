@@ -771,6 +771,10 @@ export class NSECRecord extends ResourceRecord {
     })
 
     wrapper.writeFQDN(this.name) // "next domain name", ignored for mdns
+
+    // no types: no window at all, since a window has 1 to 32 octets
+    if (!len) return
+
     wrapper.writeUInt8(0) // block number, always 0 for restricted form
     wrapper.writeUInt8(len) // bitfield length in octets
 
@@ -814,6 +818,10 @@ export class UnknownResourceRecord extends ResourceRecord {
   /** @deprecated The same as `rdata`, which a clone keeps. */
   get RData() {
     return this.rdata
+  }
+
+  set RData(value: Buffer) {
+    this.rdata = value
   }
 
   _readRData(wrapper: BufferWrapper) {

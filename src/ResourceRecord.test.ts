@@ -593,6 +593,18 @@ describe('ResourceRecord', function () {
         expect(() => record._writeRData(wrapper)).to.not.throw(Error)
       })
 
+      it('should write no window if `existing` is empty, and read it back', function () {
+        const record = new NSECRecord({ name: 'Empty.' })
+        const wrapper = new BufferWrapper()
+        record.writeTo(wrapper)
+
+        const parsed = ResourceRecord.fromBuffer(new BufferWrapper(wrapper.unwrap()))
+
+        expect(parsed).to.be.instanceof(NSECRecord)
+        expect((parsed as NSECRecord).existing).to.eql([])
+        expect(parsed!.equals(record)).to.be.true
+      })
+
       it('should write a bitmap long enough for its highest type', function () {
         for (const existing of [[RType.TXT], [RType.A, 8], [RType.SRV, RType.TXT]]) {
           const record = new NSECRecord({ name: 'Test.', existing: [...existing] })
@@ -859,6 +871,25 @@ describe('ResourceRecord', function () {
   describe('#updateWith', function () {
     const SRV = new SRVRecord({ name: 'SRV Record', target: 'box.local.' })
     const clone = SRV.clone()
+
+    it('should still take new rdata through the deprecated RData alias', function () {
+      const record = new UnknownResourceRecord({
+        name: 'Unknown.type.',
+        rrtype: 127,
+        rdata: Buffer.from('old')
+      })
+      const before = record.clone()
+
+      record.updateWith((r) => {
+        r.RData = Buffer.from('new')
+      })
+
+      const wrapper = new BufferWrapper()
+      record.writeTo(wrapper)
+      expect(record.rdata.toString()).to.equal('new')
+      expect(wrapper.unwrap().includes(Buffer.from('new'))).to.be.true
+      expect(record.equals(before)).to.be.false
+    })
 
     it('should update record and rehash', function () {
       SRV.updateWith(function (record) {
