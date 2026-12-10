@@ -153,6 +153,7 @@ export class MulticastResponse extends EventEmitter {
     // [debug]: Sending response, ${this._repeats} repeats left (${this._id});
 
     const packet = this._suppressRecents(this._queuedPacket)
+    packet.sender = this._id
 
     // send packet, stop when all responses have been sent
     this._intf.send(packet, undefined, () => {
@@ -196,13 +197,21 @@ export class MulticastResponse extends EventEmitter {
    * being sent to the multicast address once every 1s except for probe responses
    * (and other defensive responses) that can be sent every 250ms.
    *
+   * A record this response was the last to send is not suppressed: the
+   * repeats are timed at least a second apart already, and a timer set for
+   * 1000 ms often fires exactly 1000 ms, by Date.now(), after the interface
+   * noted the send, which the check counts as within the second.
+   *
    * @param  {Packet} packet - the outgoing packet
    * @return {Packet}
    */
   _suppressRecents(packet: Packet) {
     const range = this._isDefensive ? 0.25 : 1.0
 
-    const answers = packet.answers.filter((record) => !this._intf.hasRecentlySent(record, range))
+    const answers = packet.answers.filter(
+      (record) =>
+        !this._intf.hasRecentlySent(record, range) || this._intf.lastSentBy(record) === this._id
+    )
 
     const suppressed = packet.answers.filter((a) => !~answers.indexOf(a))
 

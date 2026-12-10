@@ -18,10 +18,12 @@ export class DisposableInterface extends NetworkInterface {
   constructor(name: string, addresses: Address[]) {
     // [debug]: Creating new DisposableInterface on ${name}:;
     // A named interface drops packets from other networks, because sockets on
-    // the mDNS port hear every interface. This socket has a port of its own and
-    // only receives replies to its query, so it takes the name as an id only.
+    // the mDNS port hear every interface. This socket has a port of its own, so
+    // it takes the name as an id only. It does not join the group and only gets
+    // unicast replies, which it takes from any network of the host.
     super()
     this._id = name
+    this._joinsGroup = false
 
     this._addresses = addresses
   }

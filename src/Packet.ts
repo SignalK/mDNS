@@ -73,6 +73,12 @@ export class Packet {
   }
 
   origin: NetworkPort
+
+  /**
+   * The response sending this packet, if any. The interface notes it for each
+   * record it multicasts, and the halves of a split packet keep it.
+   */
+  sender?: string
   header: PacketHeader = {
     ID: 0,
     QR: 0,
