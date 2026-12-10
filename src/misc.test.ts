@@ -150,6 +150,29 @@ describe('misc', function () {
       })
     })
 
+    it('should take the last protocol label, so a service may be named like one', function () {
+      expect(misc.parse('Example._udp._tcp.local.')).to.eql({
+        instance: 'Example',
+        service: '_udp',
+        protocol: '_tcp',
+        tld: 'local'
+      })
+
+      expect(misc.parse('_tcp._http._tcp.local.')).to.eql({
+        instance: '_tcp',
+        service: '_http',
+        protocol: '_tcp',
+        tld: 'local'
+      })
+
+      expect(misc.parse('_udp._tcp.local.')).to.eql({
+        instance: '',
+        service: '_udp',
+        protocol: '_tcp',
+        tld: 'local'
+      })
+    })
+
     it("should return null if parse doesn't work", function () {
       const input = 'Sub.domain.at.example.com.'
 

@@ -39,6 +39,13 @@ describe('Responder constructor', () => {
       expect(responder._instance).to.equal('Instance 1')
     })
 
+    it('should take a service type named like a protocol, as in _udp._tcp', () => {
+      const srv = new SRVRecord({ name: 'Example._udp._tcp.local.', target: 'box.local.' })
+      const responder = new Responder(networkInterface, [srv])
+
+      expect(responder._instance).to.equal('Example')
+    })
+
     it('should throw if records have 0 unique instance names', () => {
       const records = [PTR]
 
