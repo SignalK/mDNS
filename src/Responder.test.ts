@@ -1,4 +1,4 @@
-import { describe, it, afterEach, vi } from 'vitest'
+import { describe, it, beforeEach, afterEach, vi } from 'vitest'
 import { withDone } from './test-mocks.js'
 import { expect } from 'chai'
 import sinon from 'sinon'
@@ -16,6 +16,8 @@ import {
 import { QueryRecord } from './QueryRecord.js'
 import { RType } from './constants.js'
 import { Responder } from './Responder.js'
+import { NetworkInterface } from './NetworkInterface.js'
+import { Platform } from './Platform.js'
 
 import * as Fake from './test-mocks.js'
 import { Probe } from './Probe.js'
@@ -141,6 +143,16 @@ describe('Responder', () => {
 
       expect(responder.state).to.equal('stopped')
     })
+
+    it('should emit stopped', () => {
+      const { responder } = harness(records, bridgeable)
+      const stopped = sinon.spy()
+      responder.on('stopped', stopped)
+
+      responder.stop()
+
+      expect(stopped).to.have.been.calledOnce
+    })
   })
 
   describe('#goodbye()', () => {
@@ -250,39 +262,29 @@ describe('Responder', () => {
       expect(probe.add).to.have.been.calledWithMatch([SRV_1, TXT_1, NSEC_1])
     })
 
-    it(
-      'should onSuccess(true) if all records were found in cache',
-      withDone((done) => {
-        const { responder, cache, probe } = harness(records, bridgeable)
-
-        const onSuccess = sinon.spy((wasCompletedEarly: boolean) => {
-          expect(wasCompletedEarly).to.be.true
-        })
-
-        // alter stub behavior
-        cache.has.returns(true)
-
-        ;(responder as any)._sendProbe(onSuccess, _.noop)
-        expect(probe.add).to.not.have.been.called
-        expect(onSuccess).to.have.been.calledOnce
-
-        // reset stub behavior
-        cache.has.resetBehavior()
-        done()
-      })
-    )
-
-    it('should reject records in the intferfaces cache (conflict)', () => {
+    // RFC 6762 8.1: a host probing MUST NOT consult its cache for answers
+    it('should probe even if all records are in the cache', () => {
       const { responder, cache, probe } = harness(records, bridgeable)
+      const onSuccess = sinon.spy()
 
-      // alter stub behavior
+      cache.has.returns(true)
+
+      ;(responder as any)._sendProbe(onSuccess, _.noop)
+      expect(probe.add).to.have.been.calledWithMatch([SRV_1, TXT_1, NSEC_1])
+      expect(probe.start).to.have.been.called
+      expect(onSuccess).to.not.have.been.called
+    })
+
+    it('should probe even if the cache holds a conflicting record', () => {
+      const { responder, cache, probe } = harness(records, bridgeable)
+      const onFail = sinon.spy()
+
       cache.hasConflictWith.withArgs(SRV_1).returns(true)
 
-      ;(responder as any)._sendProbe(_.noop, _.noop)
-      expect(probe.add).to.not.have.been.called
-
-      // reset stub behavior
-      cache.hasConflictWith.withArgs(SRV_1).returns(false)
+      ;(responder as any)._sendProbe(_.noop, onFail)
+      expect(probe.add).to.have.been.calledWithMatch([SRV_1, TXT_1, NSEC_1])
+      expect(probe.start).to.have.been.called
+      expect(onFail).to.not.have.been.called
     })
 
     it(
@@ -1013,6 +1015,237 @@ describe('Responder', () => {
       responder.start()
 
       expect(responder.state).to.equal('stopped')
+    })
+  })
+})
+
+// Real responders, probes and responses on an interface whose multicast comes
+// back to it, as it does on a real socket, so its own records end up in its
+// cache.
+describe('Responder probing with its own records in the cache', () => {
+  const LOCAL = '192.168.0.10'
+  const REMOTE = '192.168.0.99'
+  const HOST = 'boat.local.'
+
+  let sent: Packet[] = []
+
+  beforeEach(() => {
+    sent = []
+    sinon.stub(Platform, 'getNetworkInterfaces').returns(<any>{
+      eth0: [
+        {
+          address: LOCAL,
+          netmask: '255.255.255.0',
+          family: 'IPv4',
+          mac: '00:00:00:00:00:01',
+          internal: false,
+          cidr: `${LOCAL}/24`
+        }
+      ]
+    })
+  })
+
+  afterEach(() => {
+    vi.clearAllTimers()
+    sinon.restore()
+  })
+
+  function loopbackInterface() {
+    const intf = new NetworkInterface()
+
+    const socket = {
+      address: () => ({ family: 'IPv4', address: '0.0.0.0', port: 5353 }),
+      send(
+        buf: Buffer,
+        _offset: number,
+        _length: number,
+        port: number,
+        _address: string,
+        callback: (err: Error | null) => void
+      ) {
+        sent.push(new Packet(buf, { address: LOCAL, port: 5353 }))
+        if (port === 5353) {
+          const origin = { address: LOCAL, port: 5353, family: 'IPv4' as const, size: buf.length }
+          setImmediate(() => intf._onMessage(buf, origin))
+        }
+        callback(null)
+      }
+    }
+
+    ;(intf as any)._sockets = [socket]
+    ;(intf as any)._isBound = true
+
+    return intf
+  }
+
+  // the records an Advertisement makes for its host name
+  function hostRecords(name = HOST, address = LOCAL) {
+    const A = new ARecord({ name, address, ttl: 120 })
+    const NSEC = new NSECRecord({ name, existing: [RType.A], ttl: 120 })
+    A.additionals = [NSEC]
+    return [A, NSEC]
+  }
+
+  function answerFrom(intf: NetworkInterface, address: string, records: ResourceRecord[]) {
+    const packet = new Packet()
+    packet.setResponseBit()
+    packet.setAnswers(records)
+
+    const buf = packet.toBuffer()
+    intf._onMessage(buf, { address, port: 5353, family: 'IPv4', size: buf.length })
+  }
+
+  const probes = () => sent.filter((packet) => packet.isProbe())
+
+  // responses that carry our address record: announcements and answers
+  const responses = () =>
+    sent.filter(
+      (packet) =>
+        packet.isAnswer() &&
+        packet.answers.some((r) => r.rrtype === RType.A && (r as ARecord).address === LOCAL)
+    )
+
+  it('should probe and announce again after a conflicting answer (RFC 6762 9)', async () => {
+    const intf = loopbackInterface()
+    const responder = new Responder(intf, hostRecords())
+
+    responder.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(responder.state).to.equal('responding')
+    expect(intf.cache.has(hostRecords()[0])).to.be.true
+    sent = []
+
+    // another host announces the same name with its own address
+    answerFrom(intf, REMOTE, hostRecords(HOST, REMOTE))
+    expect(responder.state).to.equal('probing')
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(probes()).to.have.lengthOf(3)
+    expect(responses()).to.not.be.empty
+    expect(responder.state).to.equal('responding')
+    expect(responder._fullname).to.equal(HOST)
+    responder.stop()
+  })
+
+  it('should not rename for a conflicting record it only has in its cache (RFC 6762 8.1)', async () => {
+    const intf = loopbackInterface()
+
+    // another host used the name earlier and is gone now
+    answerFrom(intf, REMOTE, hostRecords(HOST, REMOTE))
+
+    const responder = new Responder(intf, hostRecords())
+    const renamed = sinon.spy()
+    responder.on('rename', renamed)
+
+    responder.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(probes()).to.have.lengthOf(3)
+    expect(renamed).to.not.have.been.called
+    expect(responder._fullname).to.equal(HOST)
+    expect(responder.state).to.equal('responding')
+    responder.stop()
+  })
+
+  it('should rename when another host answers its probe', async () => {
+    const intf = loopbackInterface()
+
+    // another host that owns the name defends it
+    intf.on('probe', (packet: Packet) => {
+      if (packet.questions.some((q) => q.name === HOST)) {
+        answerFrom(intf, REMOTE, hostRecords(HOST, REMOTE))
+      }
+    })
+
+    const responder = new Responder(intf, hostRecords())
+    const renamed = sinon.spy()
+    responder.on('rename', renamed)
+
+    responder.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(renamed).to.have.been.calledOnceWith('boat-2')
+    expect(responder._fullname).to.equal('boat-2.local.')
+    expect(responder.state).to.equal('responding')
+    responder.stop()
+  })
+
+  it('should probe and announce when restarted with its records cached (RFC 6762 8)', async () => {
+    const intf = loopbackInterface()
+    const before = new Responder(intf, hostRecords())
+
+    before.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    // a network change or a wake stops the responders without goodbyes and
+    // starts new ones
+    before.stop()
+    sent = []
+
+    const after = new Responder(intf, hostRecords())
+    after.start()
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    expect(probes()).to.have.lengthOf(3)
+    expect(responses()).to.not.be.empty
+    expect(after.state).to.equal('responding')
+    after.stop()
+  })
+
+  // Every Advertisement has its own host name responder with the same records.
+  describe('with several responders for the same host name', () => {
+    it('should probe without renaming or announcing again when one is running', async () => {
+      const intf = loopbackInterface()
+      const first = new Responder(intf, hostRecords())
+      const second = new Responder(intf, hostRecords())
+      const renamed = sinon.spy()
+      first.on('rename', renamed)
+      second.on('rename', renamed)
+
+      first.start()
+      await vi.advanceTimersByTimeAsync(10_000)
+      sent = []
+
+      second.start()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      // the first one answers the probe with the same records, which ends
+      // the probe early, so the second one does not announce them again
+      expect(probes()).to.have.lengthOf(1)
+      expect(responses()).to.have.lengthOf(1)
+      expect(renamed).to.not.have.been.called
+      expect(first.state).to.equal('responding')
+      expect(second.state).to.equal('responding')
+      expect(second._fullname).to.equal(HOST)
+      first.stop()
+      second.stop()
+    })
+
+    it('should probe and announce once when restarted together', async () => {
+      const intf = loopbackInterface()
+      const before = [new Responder(intf, hostRecords()), new Responder(intf, hostRecords())]
+
+      before.forEach((responder) => responder.start())
+      await vi.advanceTimersByTimeAsync(10_000)
+      before.forEach((responder) => responder.stop())
+      sent = []
+
+      const after = [new Responder(intf, hostRecords()), new Responder(intf, hostRecords())]
+      const renamed = sinon.spy()
+      after.forEach((responder) => responder.on('rename', renamed))
+
+      after.forEach((responder) => responder.start())
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      // probes from this host are no conflict. No more announcements than one
+      // responder sends (3 at most): the later one finishes early on the
+      // first one's announcement, or its copy is suppressed as sent less than
+      // a second ago.
+      expect(probes()).to.have.lengthOf(6)
+      expect(responses().length).to.be.within(1, 3)
+      expect(renamed).to.not.have.been.called
+      after.forEach((responder) => expect(responder.state).to.equal('responding'))
+      after.forEach((responder) => responder.stop())
     })
   })
 })

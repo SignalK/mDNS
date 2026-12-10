@@ -680,7 +680,8 @@ export class Advertisement extends EventEmitter {
    * them if conflicts are found.
    *
    * Returns a promise that resolves when a hostname has been authoritatively
-   * advertised. Rejects on fatal errors only.
+   * advertised. Rejects on fatal errors, and with Cancelled when the responder
+   * is stopped before probing finished (a restart or stop superseded it).
    *
    * @return {Promise}
    */
@@ -700,6 +701,7 @@ export class Advertisement extends EventEmitter {
         resolve()
       })
       responder.once('error', reject)
+      responder.once('stopped', () => reject(new Cancelled()))
 
       responder.start()
     })
