@@ -1214,6 +1214,44 @@ describe('NetworkInterface', function () {
       expect(networkInterface.lastSentBy(answer)).to.equal('two')
     })
 
+    it('should forget the sender once the history lets the record go', () => {
+      vi.useFakeTimers()
+      try {
+        const { networkInterface } = harness()
+        const shortLived = new TXTRecord({ name: 'Short Lived', ttl: 2 })
+
+        for (const round of ['before', 'after a stop']) {
+          const packet = new Packet().setResponseBit().setAnswers([shortLived])
+          packet.sender = 'one'
+          networkInterface.send(packet, undefined, callback)
+          expect(networkInterface.lastSentBy(shortLived), round).to.equal('one')
+
+          vi.advanceTimersByTime(2 * 1000 + 100)
+
+          expect(networkInterface.lastSentBy(shortLived), round).to.be.undefined
+          expect((networkInterface as any)._sentBy.size, round).to.equal(0)
+
+          // stop() clears the history and its listeners; sending again has to
+          // keep the cleanup working
+          ;(networkInterface as any)._history.clear()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('should not keep a sender for a goodbye of a record it never sent', () => {
+      const { networkInterface } = harness()
+      const goodbye = new TXTRecord({ name: 'Never Sent', ttl: 0 })
+
+      const packet = new Packet().setResponseBit().setAnswers([goodbye])
+      packet.sender = 'one'
+      networkInterface.send(packet, undefined, callback)
+
+      expect(networkInterface.lastSentBy(goodbye)).to.be.undefined
+      expect((networkInterface as any)._sentBy.size).to.equal(0)
+    })
+
     it('should keep the sender when it splits a packet on EMSGSIZE', () => {
       const { networkInterface, socket } = harness()
       socket.send.onFirstCall().yields(Object.assign(new Error(), { code: 'EMSGSIZE' }))

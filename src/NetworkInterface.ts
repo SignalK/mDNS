@@ -186,8 +186,10 @@ export class NetworkInterface extends EventEmitter {
   private _networkHandler = () => this._onNetworkChange()
   cache: ExpiringRecordCollection
   private _history: ExpiringRecordCollection
-  // which response last multicast each record, by record hash
+  // which response last multicast each record, by record hash, for as long as
+  // the history holds the record
   private _sentBy = new Map<string, string | undefined>()
+  private _forgetSender = (record: ResourceRecord) => this._sentBy.delete(record.hash)
 
   /**
    * outgoing packet buffers (debugging)
@@ -736,7 +738,12 @@ export class NetworkInterface extends EventEmitter {
       //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
       const records = [...packet.answers, ...packet.additionals]
       this._history.addEach(records)
-      records.forEach((record) => this._sentBy.set(record.hash, packet.sender))
+
+      // history.clear() on stop drops this listener, so it is added again here
+      if (!this._history.listenerCount('expired')) this._history.on('expired', this._forgetSender)
+      records.forEach((record) => {
+        if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
+      })
     }
 
     const done = callback && misc.after_n(callback, sockets.length)
