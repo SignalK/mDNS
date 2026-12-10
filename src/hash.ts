@@ -14,7 +14,13 @@ function stringify(val: unknown): string {
 
   if (Array.isArray(val)) return `[${val.map(stringify)}]`
 
-  if (typeof val === 'object' && val !== null && `${String(val)}` === '[object Object]') {
+  // the type tag, not String(val): an object with its own toString or
+  // valueOf, like a TXT key of that name, cannot be turned into a string
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    Object.prototype.toString.call(val) === '[object Object]'
+  ) {
     const str = Object.keys(val)
       .sort()
       .map((key) => stringify(key) + ':' + stringify((val as Record<string, unknown>)[key]))

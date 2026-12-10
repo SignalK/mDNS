@@ -273,6 +273,94 @@ describe('ResourceRecord', function () {
         return wrapper
       }
 
+      /** A TXT record from raw strings, each given as bytes. */
+      function makeRawTXT(strings: Buffer[], rrclass: number = RClass.IN) {
+        const wrapper = new BufferWrapper()
+        wrapper.writeFQDN('Test.')
+        wrapper.writeUInt16BE(RType.TXT)
+        wrapper.writeUInt16BE(rrclass)
+        wrapper.writeUInt32BE(4500)
+
+        const rdata = Buffer.concat(
+          strings.map((str) => Buffer.concat([Buffer.from([str.length]), str]))
+        )
+        wrapper.writeUInt16BE(rdata.length)
+        wrapper.add(rdata)
+        wrapper.seek(0)
+
+        return wrapper
+      }
+
+      /** Writes the record and reads it back. */
+      function roundTrip(record: ResourceRecord) {
+        const out = new BufferWrapper()
+        record.writeTo(out)
+        return {
+          bytes: out.unwrap(),
+          again: ResourceRecord.fromBuffer(new BufferWrapper(out.unwrap()))
+        }
+      }
+
+      it('should ignore a key that is not UTF-8, and still write the record', function () {
+        const bad = Buffer.alloc(100, 0xff)
+        const record = ResourceRecord.fromBuffer(
+          makeRawTXT([bad, Buffer.from('ok=1')])
+        ) as TXTRecord
+
+        expect(record.txt).to.eql({ ok: '1' })
+        expect(() => roundTrip(record)).to.not.throw()
+        expect((roundTrip(record).again as TXTRecord).txt).to.eql({ ok: '1' })
+      })
+
+      it('should keep a UTF-8 key as it is, byte for byte', function () {
+        const str = Buffer.from('größe=1')
+        const record = ResourceRecord.fromBuffer(makeRawTXT([str])) as TXTRecord
+
+        expect(record.txt).to.eql({ größe: '1' })
+        expect(roundTrip(record).bytes.includes(Buffer.concat([Buffer.from([str.length]), str]))).to
+          .be.true
+      })
+
+      it('should ignore strings without a key (RFC 6763 6.4)', function () {
+        const record = ResourceRecord.fromBuffer(
+          makeRawTXT([Buffer.from('=value'), Buffer.from('key=1')])
+        ) as TXTRecord
+
+        expect(record.txt).to.eql({ key: '1' })
+      })
+
+      it('should take only the first copy of a key, in any case (RFC 6763 6.4)', function () {
+        const record = ResourceRecord.fromBuffer(
+          makeRawTXT([Buffer.from('Key=1'), Buffer.from('key=2'), Buffer.from('KEY')])
+        ) as TXTRecord
+
+        expect(record.txt).to.eql({ Key: '1' })
+      })
+
+      it('should split at the first =', function () {
+        const record = ResourceRecord.fromBuffer(makeRawTXT([Buffer.from('a=b=c')])) as TXTRecord
+
+        expect(record.txt).to.eql({ a: 'b=c' })
+      })
+
+      it('should keep keys named like object properties', function () {
+        const record = ResourceRecord.fromBuffer(
+          makeRawTXT([Buffer.from('constructor=1'), Buffer.from('toString')])
+        ) as TXTRecord
+
+        expect(record.txt).to.eql({ constructor: '1', toString: true })
+        expect(() => roundTrip(record)).to.not.throw()
+      })
+
+      it('should ignore a __proto__ key', function () {
+        const record = ResourceRecord.fromBuffer(
+          makeRawTXT([Buffer.from('__proto__=x'), Buffer.from('a=1')])
+        ) as TXTRecord
+
+        expect(record.txt).to.eql({ a: '1' })
+        expect(Object.getPrototypeOf(record.txtRaw)).to.equal(Object.prototype)
+      })
+
       it('key=value -> {key: value}', function () {
         const wrapper = makeTXT('key=value')
         const record = ResourceRecord.fromBuffer(wrapper)

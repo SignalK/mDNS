@@ -6,6 +6,11 @@ const stringify = hash.stringify
 
 describe('hash', function () {
   describe('stringify()', function () {
+    it('should handle objects with their own toString or valueOf', function () {
+      expect(() => hash({ toString: true, valueOf: null })).to.not.throw()
+      expect(hash({ toString: true })).to.not.equal(hash({ valueOf: true }))
+    })
+
     it('should handle arrays of primitives', function () {
       const input = ['foo', 'bar', 1, 2, true, false]
       const expected = '["foo","bar",1,2,true,false]'

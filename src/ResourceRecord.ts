@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { BufferWrapper } from './BufferWrapper.js'
 import { hash } from './hash.js'
 import { RClass, RNums, RType } from './constants.js'
@@ -450,19 +451,31 @@ export class TXTRecord extends ResourceRecord {
     const end = wrapper.tell() + rdataLength
     let len: number
 
-    // read each key: value pair
+    // keys already read, in lower case: keys ignore case (RFC 6763 6.4)
+    const seen = new Set<string>()
+
+    // each string is "key", "key=" or "key=value"
     while (wrapper.tell() < end && (len = wrapper.readUInt8())) {
-      let key = ''
-      let chr: string | undefined
+      const bytes = wrapper.read(len)
+      const eq = bytes.indexOf(0x3d) // '='
+      const keyBytes = eq < 0 ? bytes : bytes.subarray(0, eq)
+
+      // Section 6.4: a string without a key is ignored, and so is any later
+      // copy of a key. A key is printable US-ASCII; one that is not even
+      // UTF-8 is ignored too, since it would not be written back as the same
+      // bytes (and could no longer fit its length byte).
+      if (!keyBytes.length || !isUtf8(keyBytes)) continue
+
+      // "__proto__" cannot be an own key of a plain object: it would replace
+      // the object's prototype instead
+      const key = keyBytes.toString()
+      if (key === '__proto__' || seen.has(key.toLowerCase())) continue
+      seen.add(key.toLowerCase())
+
       let value: Buffer | true | null
-
-      while (len-- > 0 && (chr = wrapper.readString(1)) !== '=') {
-        key += chr
-      }
-
-      if (len > 0) value = wrapper.read(len)
-      else if (chr === '=') value = null
-      else value = true
+      if (eq < 0) value = true
+      else if (eq === bytes.length - 1) value = null
+      else value = bytes.subarray(eq + 1)
 
       this.txtRaw[key] = value
       this.txt[key] = Buffer.isBuffer(value) ? value.toString() : value

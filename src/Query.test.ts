@@ -317,6 +317,39 @@ describe('Query', () => {
     })
   })
 
+  describe('a shared TXT with odd key bytes from another host', () => {
+    it('should not make the next query throw when sent as a known answer', () => {
+      const networkInterface = Fake.NetworkInterface()
+      networkInterface.cache = new ExpiringRecordCollection()
+      networkInterface.send.callsFake((packet: Packet) => packet.toBuffer())
+      const query = new Query(networkInterface, Fake.EventEmitter())
+
+      query.add({ name: 'Bad.local.', qtype: 16 }).start()
+      vi.advanceTimersByTime(120) // the first query is sent
+
+      // class 1 without the cache-flush bit: a shared record, kept as a known
+      // answer. Its one string is 100 bytes of 0xff.
+      const name = Buffer.from([3, 0x42, 0x61, 0x64, 5, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0])
+      const record = Buffer.concat([
+        name,
+        Buffer.from([0, 16, 0, 1, 0, 0, 0, 120, 0, 101, 100]),
+        Buffer.alloc(100, 0xff)
+      ])
+      const header = Buffer.from([0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+      const answer = new Packet(Buffer.concat([header, record]), {
+        address: '192.168.1.20',
+        port: 5353
+      })
+      expect(answer.answers[0].isUnique).to.be.false
+      networkInterface.emit('answer', answer)
+
+      // the next query carries it as a known answer
+      expect(() => vi.advanceTimersByTime(1000)).to.not.throw()
+      expect(networkInterface.send.lastCall.args[0].answers).to.have.lengthOf(1)
+      query.stop()
+    })
+  })
+
   describe('#_onAnswer()', () => {
     it(
       'should check incoming records for answers to questions',
