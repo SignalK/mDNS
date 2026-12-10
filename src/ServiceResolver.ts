@@ -418,7 +418,10 @@ export class ServiceResolver extends StateMachine {
   private _reported?: string
 
   private _snapshot() {
-    return JSON.stringify([this.target, this.port, [...this.addresses].sort(), this.txtRaw])
+    // sorted, so that the same addresses or TXT entries in another order are
+    // the same data
+    const txt = this.txtRaw && Object.entries(this.txtRaw).sort(([a], [b]) => (a < b ? -1 : 1))
+    return JSON.stringify([this.target, this.port, [...this.addresses].sort(), txt])
   }
 
   /**

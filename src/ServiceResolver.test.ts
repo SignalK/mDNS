@@ -802,6 +802,26 @@ describe('ServiceResolver', () => {
         cleanUp()
       })
 
+      it('should not report an update for the same TXT entries in another order', () => {
+        const { resolver, deliver, events, cleanUp } = resolvedWithCache()
+        const ab = new TXTRecord({ name: fullname, txt: { a: '1', b: '2' } })
+        const ba = new TXTRecord({ name: fullname, txt: { b: '2', a: '1' } })
+
+        deliver([ab])
+        expect(events).to.eql(['resolved', 'updated'])
+
+        // the TXT expires and comes back with its entries the other way round
+        resolver.transition('unresolved')
+        resolver.txtRaw = null
+        resolver.txt = null
+        deliver([ba])
+
+        expect(events).to.eql(['resolved', 'updated', 'resolved'])
+        expect(resolver.state).to.equal('resolved')
+
+        cleanUp()
+      })
+
       it('should not report an update when it resolves again to the same data', () => {
         const { resolver, deliver, events, cleanUp } = resolvedWithCache()
 
