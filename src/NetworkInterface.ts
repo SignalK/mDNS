@@ -598,13 +598,24 @@ export class NetworkInterface extends EventEmitter {
 
   /**
    * Whether a packet the shared interface received came from the local link
-   * (RFC 6762, section 11). A packet sent to 224.0.0.251 counts whatever its
-   * source, so that a device with an unrelated address on the same link still
-   * works. Node does not tell a group packet from one sent to us by unicast, so
-   * IPv4 is taken from any source. Packets to ff02::fb come from a link-local or
-   * on-link address, so IPv6 sources are checked, which keeps out answers sent
-   * from elsewhere to a global address. An interface that does not join the
-   * group only gets unicast and checks both.
+   * (RFC 6762, section 11). Section 11 counts a packet sent to 224.0.0.251 or
+   * ff02::fb as local whatever its source, and checks the source only of one
+   * sent by unicast. Node does not tell the two apart, so each family gets
+   * one rule:
+   *
+   * - IPv4 is taken from any source. That keeps devices working that share
+   *   the link with an unrelated or broken address, the case section 11 names.
+   *   Unicast from off the link rarely reaches a host behind NAT.
+   * - IPv6 sources must be link-local or on an on-link prefix. Every IPv6
+   *   interface has a link-local address, and a sender picks it as the source
+   *   for the link-scope ff02::fb (RFC 6724, rule 2), so a neighbour passes
+   *   even with an unrelated global address. Global IPv6 addresses are often
+   *   reachable from outside, and accepting any source would let a remote
+   *   host send spoofed answers by unicast, the attack section 11 is there
+   *   to stop.
+   *
+   * An interface that does not join the group only gets unicast and checks
+   * both families.
    */
   private _isFromLocalLink(address: string) {
     if (this._joinsGroup && isIPv4(address)) return true
