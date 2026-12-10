@@ -172,7 +172,116 @@ describe('Query', () => {
 
       query._restart()
       expect((query as any)._questions.size).to.equal(2)
+
+      vi.advanceTimersByTime(120)
       expect((query as any)._send).to.have.been.called
+    })
+
+    it('should wait 20-120 ms before asking again', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      query.add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(120) // the first query is sent
+      networkInterface.send.resetHistory()
+
+      query._restart()
+      vi.advanceTimersByTime(19)
+      expect(networkInterface.send).to.not.have.been.called
+
+      vi.advanceTimersByTime(101)
+      expect(networkInterface.send).to.have.been.calledOnce
+      query.stop()
+    })
+
+    it('should ask all its questions again', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      query.add([{ name: 'answered.local.' }, { name: 'unknown.local.' }]).start()
+      vi.advanceTimersByTime(120) // the first query is sent
+
+      const packet = new Packet()
+      packet.setAnswers([new AAAARecord({ name: 'answered.local.' })])
+      networkInterface.emit('answer', packet)
+      vi.advanceTimersByTime(1000) // the second query is sent, the next one asks only for one
+      networkInterface.send.resetHistory()
+
+      query._restart()
+      vi.advanceTimersByTime(120)
+
+      expect(networkInterface.send).to.have.been.calledOnce
+      const sent: Packet = networkInterface.send.firstCall.args[0]
+      expect(sent.questions.map((question) => question.name)).to.eql([
+        'answered.local.',
+        'unknown.local.'
+      ])
+      query.stop()
+    })
+
+    it('should still time out, a full timeout after asking again', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      const onTimeout = sinon.spy()
+      query.on('timeout', onTimeout)
+
+      query.continuous(false).setTimeout(2000).add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(1500) // the query was sent, its timeout runs
+
+      networkInterface.emit('networkChange')
+      vi.advanceTimersByTime(2000)
+      expect(onTimeout).to.not.have.been.called
+
+      vi.advanceTimersByTime(120)
+      expect(onTimeout).to.have.been.calledOnce
+    })
+
+    it('should still send the first query after a stalled event loop', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      const onTimeout = sinon.spy()
+      query.on('timeout', onTimeout)
+      query.continuous(false).setTimeout(2000).add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(120) // the first query is sent
+      networkInterface.send.resetHistory()
+
+      query._restart()
+
+      // the event loop stalls for 10s before the 20-120 ms delay runs out
+      vi.setSystemTime(Date.now() + 10 * 1000)
+      vi.advanceTimersByTime(120)
+      expect(networkInterface.send).to.have.been.calledOnce
+
+      // and the timeout started with it
+      vi.advanceTimersByTime(2000)
+      expect(onTimeout).to.have.been.calledOnce
+    })
+
+    it('should not send a first query queued before a stop', () => {
+      const networkInterface = Fake.NetworkInterface()
+      const offswitch = Fake.EventEmitter()
+      networkInterface.cache = new ExpiringRecordCollection()
+
+      const query = new Query(networkInterface, offswitch)
+      query.add({ name: 'wanted.local.' }).start()
+      vi.advanceTimersByTime(120)
+      networkInterface.send.resetHistory()
+
+      query._restart()
+      query.stop()
+      vi.advanceTimersByTime(120)
+
+      expect(networkInterface.send).to.not.have.been.called
     })
 
     it('should not do anything if already stopped', () => {
