@@ -12,6 +12,7 @@ chai.use(sinonChai)
 import { Packet } from './Packet.js'
 import { PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
 import { QueryRecord } from './QueryRecord.js'
+import { RType } from './constants.js'
 import { NetworkInterface } from './NetworkInterface.js'
 
 import * as Fake from './test-mocks.js'
@@ -1095,6 +1096,60 @@ describe('NetworkInterface', function () {
       const networkInterface = heard(new NetworkInterface(), '172.16.0.20')
 
       leftUnanswered(networkInterface, { address: '172.16.0.30' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should flush a record when four ANY queries for its name go unanswered', () => {
+      const networkInterface = heard()
+
+      BROWSING.forEach((time, i) => {
+        vi.advanceTimersByTime(time - (BROWSING[i - 1] ?? 0))
+        const question = new QueryRecord({ name: printer.name, qtype: RType.ANY })
+        const packet = new Packet().setQuestions([question])
+        networkInterface._onMessage(packet.toBuffer(), from(QUERIER))
+      })
+      vi.advanceTimersByTime(4000 + 1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not throw on a query for a record it cannot write back', () => {
+      const networkInterface = new NetworkInterface()
+
+      // a TXT answer whose string is 100 bytes of 0xff: read as 100 replacement
+      // characters, which take 300 bytes when written
+      const name = Buffer.from([3, 0x42, 0x61, 0x64, 5, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0]) // Bad.local.
+      const record = Buffer.concat([
+        name,
+        Buffer.from([0, RType.TXT, 0, 1, 0, 0, 0, 120, 0, 101, 100]),
+        Buffer.alloc(100, 0xff)
+      ])
+      const header = Buffer.from([0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+      networkInterface._onMessage(Buffer.concat([header, record]), from(OWNER))
+      vi.advanceTimersByTime(2000)
+
+      const [txt] = networkInterface.cache.toArray()
+      expect(txt).to.be.instanceof(TXTRecord)
+      expect(() => txt.rdataLength()).to.throw(RangeError)
+
+      const question = new QueryRecord({ name: 'Bad.local.', qtype: RType.TXT })
+      const packet = new Packet().setQuestions([question])
+      expect(() => networkInterface._onMessage(packet.toBuffer(), from(QUERIER))).to.not.throw()
+    })
+
+    it('should not count queries when two interfaces share the subnet', () => {
+      // separate links may use the same subnet: an address on it names neither
+      stub.returns({
+        ...twoNetworks,
+        eth1: [
+          { address: '192.168.1.6', family: 'IPv4', netmask: '255.255.255.0', internal: false }
+        ]
+      })
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface)
       vi.advanceTimersByTime(1000)
 
       expect(networkInterface.cache.has(printer)).to.be.true

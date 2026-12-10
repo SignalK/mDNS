@@ -135,15 +135,16 @@ function isExternalIPv6({ family, internal }: os.NetworkInterfaceInfo) {
 
 /**
  * The host interface whose network an address is on: the one a scoped IPv6
- * address names, otherwise the first with a subnet that holds the address.
- * Undefined when the address is on none of the host's networks.
+ * address names, otherwise the one with a subnet that holds the address.
+ * Undefined when the address is on none of the host's networks, or on a
+ * subnet that several interfaces have (separate links may reuse one).
  */
 function networkOf(address: string) {
   const interfaces = Platform.getNetworkInterfaces()
   const zone = zoneOf(address)
   const ipv4 = isIPv4(address)
 
-  return Object.keys(interfaces).find((name) =>
+  const matches = Object.keys(interfaces).filter((name) =>
     (interfaces[name] ?? []).some((addr) => {
       if (zone !== undefined) return name === zone || String(addr.scopeid) === zone
       if (!addr.netmask || (addr.family === 'IPv4') !== ipv4) return false
@@ -157,6 +158,11 @@ function networkOf(address: string) {
       return (ipv6ToBigInt(address) & mask) === (ipv6ToBigInt(addr.address) & mask)
     })
   )
+
+  // an unscoped address on a subnet that more than one interface has does
+  // not name one link
+  if (zone === undefined && matches.length > 1) return undefined
+  return matches[0]
 }
 
 function findInterfaceName(address: string) {

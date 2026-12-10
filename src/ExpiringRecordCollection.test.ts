@@ -351,6 +351,15 @@ describe('ExpiringRecordCollection', function () {
       expect(answers.map((record) => record.hash)).to.have.members([SRV_1.hash, SRV_2.hash])
     })
 
+    it('should take every record of the name for an ANY question', () => {
+      const collection = new ExpiringRecordCollection([SRV_1, SRV_2, TXT])
+      const any = new QueryRecord({ name: 'SRV', qtype: RType.ANY })
+
+      const answers = collection.expectedAnswers(any, new RecordCollection())
+
+      expect(answers.map((record) => record.hash)).to.have.members([SRV_1.hash, SRV_2.hash])
+    })
+
     it('should leave out known answers with at least half their TTL left', () => {
       const collection = new ExpiringRecordCollection([SRV_1, SRV_2])
       const known = new RecordCollection([

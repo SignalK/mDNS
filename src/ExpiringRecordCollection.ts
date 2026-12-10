@@ -3,6 +3,7 @@ import { TimerContainer } from './TimerContainer.js'
 import { ResourceRecord } from './ResourceRecord.js'
 import { QueryRecord } from './QueryRecord.js'
 import { RecordCollection } from './RecordCollection.js'
+import { RClass, RType } from './constants.js'
 
 const ONE_SECOND = 1000
 
@@ -257,7 +258,13 @@ export class ExpiringRecordCollection extends EventEmitter {
    * Returns the original records.
    */
   expectedAnswers(question: QueryRecord, knownAnswers: RecordCollection<ResourceRecord>) {
-    return this._getRelatedRecords(question.namehash).filter((record) => {
+    // an ANY type or class asks for every record of the name that matches the rest
+    const isWildcard = question.qtype === RType.ANY || question.qclass === RClass.ANY
+    const answers = isWildcard
+      ? this.toArray().filter((record) => record.canAnswer(question))
+      : this._getRelatedRecords(question.namehash)
+
+    return answers.filter((record) => {
       const known = knownAnswers.get(record)
       return !known || known.ttl < record.ttl / 2
     })
@@ -279,7 +286,7 @@ export class ExpiringRecordCollection extends EventEmitter {
 
     if (!this.has(record) || this._fromThisHost.has(id)) return
     if (this._networks[id] !== network) return
-    if (record.rdataLength() > POOF_MAX_RDATA) return
+    if (!(this._rdataLength(record) <= POOF_MAX_RDATA)) return
 
     // a responder multicasts a record at most once a second (section 6), so a
     // query right after its answer may go without one
@@ -313,6 +320,19 @@ export class ExpiringRecordCollection extends EventEmitter {
     if (waiting && waiting.queries >= POOF_QUERIES) {
       // [debug]: No answer to ${waiting.queries} queries, flushing: ${this._records[id]}
       this.setToExpire(this._records[id])
+    }
+  }
+
+  /**
+   * The rdata length of a record, or NaN for one that cannot be written back,
+   * like a received TXT whose bytes are not valid UTF-8: query handling must
+   * not throw on what another host sent.
+   */
+  private _rdataLength(record: ResourceRecord) {
+    try {
+      return record.rdataLength()
+    } catch {
+      return NaN
     }
   }
 
