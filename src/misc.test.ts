@@ -150,7 +150,7 @@ describe('misc', function () {
       })
     })
 
-    it('should take the last protocol label, so a service may be named like one', function () {
+    it('should take the protocol label after the service label, so a service may be named like one', function () {
       expect(misc.parse('Example._udp._tcp.local.')).to.eql({
         instance: 'Example',
         service: '_udp',
@@ -163,6 +163,19 @@ describe('misc', function () {
         service: '_http',
         protocol: '_tcp',
         tld: 'local'
+      })
+
+      expect(misc.parse('Example._http._tcp._udp.example.com.')).to.eql({
+        instance: 'Example',
+        service: '_http',
+        protocol: '_tcp',
+        tld: '_udp.example.com'
+      })
+
+      expect(misc.parse('Sub._sub._http._tcp.local.')).to.include({
+        subtype: 'Sub',
+        service: '_http',
+        protocol: '_tcp'
       })
 
       expect(misc.parse('_udp._tcp.local.')).to.eql({

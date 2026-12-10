@@ -92,13 +92,16 @@ export function parse(fullname: string) {
   // - '_http._tcp.local.'
   // - 'Instance No\. 1._http._tcp.local.'
   // - 'SubTypeName._sub._http._tcp.local.'
-  // The protocol label is the last "_tcp" or "_udp", right before the domain,
-  // and always follows the service label: a first label "_tcp" is an instance
-  // name, and in 'Example._udp._tcp.local.' "_udp" is the service.
-  let index = -1
-  for (let i = labels.length - 1; i > 0 && index < 0; i--) {
-    if (labels[i] === '_tcp' || labels[i] === '_udp') index = i
-  }
+  // The protocol label follows the service label, which starts with "_" (RFC
+  // 6763 section 7): it is the first "_tcp" or "_udp" after such a label. So a
+  // first label "_tcp" is an instance name, in 'Example._udp._tcp.local.'
+  // "_udp" is the service, and a "_udp" label in the domain comes too late.
+  const isProtocol = (label: string) => label === '_tcp' || label === '_udp'
+  let index = labels.findIndex(
+    (label, i) => i > 0 && isProtocol(label) && labels[i - 1].startsWith('_')
+  )
+  // a service label without "_" is not valid, but still parsed as before
+  if (index < 0) index = labels.findIndex((label, i) => i > 0 && isProtocol(label))
 
   if (index > 0) {
     obj.protocol = <'_tcp' | '_udp'>labels[index]
