@@ -113,6 +113,22 @@ class ConflictCounter {
  * @param  {ResourceRecords[]} records
  * @param  {ResourceRecords[]} bridgeable
  */
+/** The number after `n`, exact for any number of digits. */
+function next(n: string) {
+  return (BigInt(n) + 1n).toString()
+}
+
+/**
+ * The name with the suffix, shortened so that it fits in one DNS label of 63
+ * bytes (RFC 1035 2.3.4). The name is cut at whole characters, never inside
+ * one; a name that fits stays as it is.
+ */
+function fitLabel(name: string, suffix: string, max = 63) {
+  const chars = Array.from(name)
+  while (chars.length && Buffer.byteLength(chars.join('') + suffix) > max) chars.pop()
+  return chars.join('') + suffix
+}
+
 export class Responder extends StateMachine {
   constructor(intf: NetworkInterface, records: ResourceRecord[], bridgeable?: ResourceRecord[]) {
     super()
@@ -506,19 +522,20 @@ export class Responder extends StateMachine {
    * with Bonjour and Avahi.
    */
   _rename(label: string) {
-    if (this._isHostname) {
-      const match = /^(.*)-(\d+)$/.exec(label)
-      return match ? `${match[1]}-${parseInt(match[2], 10) + 1}` : `${label}-2`
-    }
+    // 'host' -> 'host-2' -> 'host-3', 'Name' -> 'Name (2)' -> 'Name (3)'
+    const [pattern, format, first]: [RegExp, (n: string) => string, string] = this._isHostname
+      ? [/^([\s\S]*)-(\d+)$/, (n) => `-${n}`, '-2']
+      : [/^([\s\S]*)\((\d+)\)$/, (n) => `(${n})`, ' (2)']
 
-    const re = /\((\d+)\)$/ // match ' (#)'
+    const match = pattern.exec(label)
+    const suffix = match ? format(next(match[2])) : first
 
-    function nextSuffix(_match: string, n: string) {
-      const next = parseInt(n, 10) + 1
-      return `(${next})`
-    }
+    // a suffix too long for a label on its own starts over from the first one
+    if (!match || Buffer.byteLength(suffix) > 63) return fitLabel(label, first)
 
-    return re.test(label) ? label.replace(re, nextSuffix) : label + ' (2)'
+    // and so does one that leaves no room for any of the name before it
+    const renamed = fitLabel(match[1], suffix)
+    return match[1] && renamed === suffix ? fitLabel(label, first) : renamed
   }
 
   /**
