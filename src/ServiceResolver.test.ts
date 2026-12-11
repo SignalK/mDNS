@@ -5,6 +5,7 @@ import sinon from 'sinon'
 import _ from 'lodash'
 
 import { Packet } from './Packet.js'
+import { QueryRecord } from './QueryRecord.js'
 import { AAAARecord, ARecord, PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
 import { RType } from './constants.js'
 import { ServiceResolver } from './ServiceResolver.js'
@@ -81,6 +82,14 @@ describe('ServiceResolver', () => {
         txt: {},
         txtRaw: {}
       })
+    })
+
+    it('should report an instance name with a dot unescaped', () => {
+      const { resolver } = harness('Dr\\. Möwe 2._http._tcp.local.')
+
+      expect(resolver.service().name).to.equal('Dr. Möwe 2')
+      expect(resolver.service().fullname).to.equal('Dr\\. Möwe 2._http._tcp.local.')
+      expect(resolver.ptrname).to.equal('_http._tcp.local.')
     })
 
     it('should remove service type underscore only if needed', () => {
@@ -399,6 +408,33 @@ describe('ServiceResolver', () => {
       resolver.start([SRV, TXT, A])
 
       expect(createQuery).to.not.have.been.called
+    })
+
+    it('should ask for SRV/TXT of a received instance with a dot under its one label', () => {
+      const label = (text: string) =>
+        Buffer.concat([Buffer.from([Buffer.byteLength(text)]), Buffer.from(text)])
+      const type = Buffer.concat([label('_http'), label('_tcp'), label('local'), Buffer.alloc(1)])
+      const instance = Buffer.concat([label('Dr. Möwe 2'), type])
+
+      // a response with one PTR answer: type, class IN, TTL 4500, rdata length
+      const header = Buffer.from([0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+      const fields = Buffer.from([0, RType.PTR, 0, 1, 0, 0, 0x11, 0x94, 0, instance.length])
+      const ptr = new Packet(Buffer.concat([header, type, fields, instance]))
+        .answers[0] as PTRRecord
+
+      const { resolver, query } = harness(ptr.PTRDName)
+      resolver.start()
+
+      expect(resolver.service().name).to.equal('Dr. Möwe 2')
+
+      const questions = query.add.firstCall.args[0] as { name: string; qtype: number }[]
+      expect(questions.map((question) => question.qtype)).to.eql([RType.SRV, RType.TXT])
+
+      const wire = new Packet()
+        .setQuestions(questions.map((question) => new QueryRecord(question)))
+        .toBuffer()
+      expect(wire.includes(instance)).to.be.true
+      resolver.stop()
     })
 
     it('should ask for address records', () => {

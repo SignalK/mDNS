@@ -139,7 +139,13 @@ export class Advertisement extends EventEmitter {
 
     this._tld = 'local'
 
-    this._id = misc.fqdn(this._instanceName, this.serviceName, this.protocol, 'local')
+    // a dot in the instance name is part of its label: "Dr\. Möwe 2._http._tcp.local."
+    this._id = misc.fqdn(
+      misc.escapeLabel(this._instanceName),
+      this.serviceName,
+      this.protocol,
+      'local'
+    )
     //console.log(`[debug]: Creating new advertisement for "${this._id}" on ${port}`);
 
     this._state = STATE.STOPPED
@@ -148,6 +154,10 @@ export class Advertisement extends EventEmitter {
     this._serviceTTL = options.serviceTTL || this._serviceTTL
   }
 
+  /**
+   * The full name of the service, such as "Instance._http._tcp.local.". A dot or
+   * backslash in the instance name is escaped here: "Dr\. Möwe 2._http._tcp.local.".
+   */
   get id() {
     return this._id
   }
@@ -477,7 +487,7 @@ export class Advertisement extends EventEmitter {
     child.on('instanceRenamed', (instance: string) => {
       if (!current()) return
       this._instanceName = instance
-      this._id = misc.fqdn(instance, this.serviceName, this.protocol, this._tld)
+      this._id = misc.fqdn(misc.escapeLabel(instance), this.serviceName, this.protocol, this._tld)
       this.emit('instanceRenamed', instance)
     })
 
@@ -594,7 +604,9 @@ export class Advertisement extends EventEmitter {
         reject(new Error(`Timed out getting default route (${this._id})`))
       }, DEFAULT_ROUTE_TIMEOUT_MS)
 
-      const question = new QueryRecord({ name: misc.fqdn(this._hostname, this._tld) })
+      const question = new QueryRecord({
+        name: misc.fqdn(misc.escapeLabel(this._hostname), this._tld)
+      })
       const queryPacket = new Packet()
       queryPacket.setQuestions([question])
 
@@ -733,7 +745,7 @@ export class Advertisement extends EventEmitter {
   private _onHostRename(hostname: string) {
     //console.log(`[debug]: Hostname renamed to "${hostname}" on interface records`);
 
-    const target = misc.fqdn(hostname, this._tld)
+    const target = misc.fqdn(misc.escapeLabel(hostname), this._tld)
     this._hostname = hostname
 
     if (this._serviceResponder) {
@@ -769,7 +781,7 @@ export class Advertisement extends EventEmitter {
 
     responder.on('rename', (instance) => {
       //console.log(`[debug]: Service instance had to be renamed to "${instance}"`);
-      this._id = misc.fqdn(instance, this.serviceName, this.protocol, 'local')
+      this._id = misc.fqdn(misc.escapeLabel(instance), this.serviceName, this.protocol, 'local')
       this._instanceName = instance
       this.emit('instanceRenamed', instance)
     })
@@ -801,7 +813,7 @@ export class Advertisement extends EventEmitter {
    * @return {ResourceRecords[]}
    */
   private _makeAddressRecords(addresses: Address[]) {
-    const name = misc.fqdn(this._hostname, this._tld)
+    const name = misc.fqdn(misc.escapeLabel(this._hostname), this._tld)
 
     const As = addresses
       .filter(({ family }) => family === 'IPv4')
@@ -851,10 +863,10 @@ export class Advertisement extends EventEmitter {
 
     // enumerator  : "_services._dns-sd._udp.local."
     // registration: "_http._tcp.local."
-    // serviceName : "A web page._http._tcp.local."
+    // serviceName : "A web page\. Really._http._tcp.local."
     const enumerator = misc.fqdn('_services._dns-sd._udp', this._tld)
     const registration = misc.fqdn(this.serviceName, this.protocol, this._tld)
-    const serviceName = misc.fqdn(this._instanceName, registration)
+    const serviceName = misc.fqdn(misc.escapeLabel(this._instanceName), registration)
 
     const NSEC = new NSECRecord({
       name: serviceName,
@@ -866,7 +878,7 @@ export class Advertisement extends EventEmitter {
     // and the other records 75 minutes.
     const SRV = new SRVRecord({
       name: serviceName,
-      target: misc.fqdn(this._hostname, this._tld),
+      target: misc.fqdn(misc.escapeLabel(this._hostname), this._tld),
       port: this.port,
       additionals: [NSEC, ...interfaceRecords],
       ttl: this._hostTTL
@@ -904,7 +916,7 @@ export class Advertisement extends EventEmitter {
     this.subtypes.forEach((subType) => {
       records.push(
         new PTRRecord({
-          name: misc.fqdn(subType, '_sub', registration),
+          name: misc.fqdn(misc.escapeLabel(subType), '_sub', registration),
           PTRDName: serviceName,
           additionals: [SRV, TXT, NSEC, ...interfaceRecords],
           ttl: this._serviceTTL

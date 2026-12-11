@@ -197,6 +197,9 @@ export class ServiceResolver extends StateMachine {
    *   txtRaw   : {key: <Buffer 76 61 6c 75 65>},
    * }
    *
+   * A dot or backslash in the instance name is escaped in fullname
+   * ('Dr\. Möwe 2._http._tcp.local.'), but not in name ('Dr. Möwe 2').
+   *
    * @return {object}
    */
   service() {

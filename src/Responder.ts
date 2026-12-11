@@ -252,8 +252,9 @@ export class Responder extends StateMachine {
         const newName = this._rename(oldName)
 
         // Instance._http._tcp.local. -> Instance (2)._http._tcp.local.
+        // The instance is the first label, with its dots escaped.
         const oldFull = this._fullname
-        const newFull = this._fullname.replace(oldName, newName)
+        const newFull = misc.fqdn(misc.escapeLabel(newName), ...misc.splitLabels(oldFull).slice(1))
 
         this._instance = newName
         this._fullname = newFull

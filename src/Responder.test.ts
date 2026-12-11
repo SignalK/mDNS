@@ -41,6 +41,13 @@ describe('Responder constructor', () => {
       expect(responder._instance).to.equal('Instance 1')
     })
 
+    it('should take a service type named like a protocol, as in _udp._tcp', () => {
+      const srv = new SRVRecord({ name: 'Example._udp._tcp.local.', target: 'box.local.' })
+      const responder = new Responder(networkInterface, [srv])
+
+      expect(responder._instance).to.equal('Example')
+    })
+
     it('should throw if records have 0 unique instance names', () => {
       const records = [PTR]
 
@@ -862,6 +869,25 @@ describe('Responder', () => {
 
       expect(SRV_1.name).to.equal('Instance (3)' + '.' + service)
       expect(PTR_1.PTRDName).to.equal('Instance (3)' + '.' + service)
+      responder.stop()
+    })
+
+    it('should rename an instance with a dot as one label', () => {
+      const dotted = 'Dr\\. Möwe 2._http._tcp.local.'
+      const PTR = new PTRRecord({ name: service, PTRDName: dotted })
+      const SRV = new SRVRecord({ name: dotted, target: '1' })
+      const { responder, probe } = harness([PTR, SRV])
+      const rename = sinon.spy()
+      responder.on('rename', rename)
+
+      responder.start()
+      expect(responder._instance).to.equal('Dr. Möwe 2')
+
+      probe.emit('conflict')
+
+      expect(rename).to.have.been.calledOnceWith('Dr. Möwe 2 (2)')
+      expect(SRV.name).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
+      expect(PTR.PTRDName).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
       responder.stop()
     })
 
