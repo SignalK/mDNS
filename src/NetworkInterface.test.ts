@@ -1448,6 +1448,35 @@ describe('NetworkInterface', function () {
       expect((networkInterface as any)._isBound).to.be.true
     })
 
+    it('should not keep a part in the history that no socket sent', function () {
+      const { networkInterface, socket } = harness()
+      socket.send.yields(Object.assign(new Error('too big'), { code: 'EMSGSIZE' }))
+
+      const packet = new Packet().setResponseBit().setAnswers([answer])
+      packet.sender = 'one'
+      networkInterface.send(packet, undefined, callback)
+
+      expect(networkInterface.hasRecentlySent(answer)).to.be.false
+      expect(networkInterface.lastSentBy(answer)).to.be.undefined
+      expect(callback).to.have.been.calledOnce
+    })
+
+    it('should keep an earlier send in the history when a later one fails', function () {
+      const { networkInterface, socket } = harness()
+
+      const first = new Packet().setResponseBit().setAnswers([answer])
+      first.sender = 'one'
+      networkInterface.send(first, undefined, callback)
+
+      socket.send.yields(Object.assign(new Error('too big'), { code: 'EMSGSIZE' }))
+      const second = new Packet().setResponseBit().setAnswers([answer])
+      second.sender = 'two'
+      networkInterface.send(second, undefined, callback)
+
+      expect(networkInterface.hasRecentlySent(answer)).to.be.true
+      expect(networkInterface.lastSentBy(answer)).to.equal('one')
+    })
+
     it('should keep running when the network is unreachable', function () {
       const { networkInterface, socket } = harness()
       const onError = sinon.spy()

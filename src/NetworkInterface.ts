@@ -772,9 +772,18 @@ export class NetworkInterface extends EventEmitter {
     const done = callback && misc.after_n(callback, sockets.length * packets.length)
 
     packets.forEach((part) => {
+      // Records go into the history as the part is sent, so that a response
+      // right after this one sees them. If no socket sends the part, what it
+      // changed in the history is taken back.
+      let undo = () => {}
+
       if (part.isAnswer() && !destination) {
         //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
         const records = [...part.answers, ...part.additionals]
+        const added = records.filter((record) => !this._history.has(record))
+        const senders = new Map(
+          records.map((record) => [record.hash, this._sentBy.get(record.hash)])
+        )
         this._history.addEach(records)
 
         // history.clear() on stop drops this listener, so it is added again here
@@ -783,9 +792,18 @@ export class NetworkInterface extends EventEmitter {
           // every part goes out for the packet's sender
           if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
         })
+
+        undo = () => {
+          // deleting from the history also forgets the sender ('expired')
+          added.forEach((record) => this._history.delete(record))
+          senders.forEach((sender, hash) => {
+            if (this._sentBy.has(hash)) this._sentBy.set(hash, sender)
+          })
+        }
       }
 
       const buf = part.toBuffer()
+      let unsent = sockets.length
 
       // send packet on each socket
       sockets.forEach((socket) => {
@@ -811,6 +829,7 @@ export class NetworkInterface extends EventEmitter {
           // still too big holds a single record that no split can help
           if (TRANSIENT_SEND_ERRORS.has(code) || code === 'EMSGSIZE') {
             debug(`${this._id}: could not send to ${address}: ${code}`)
+            if (--unsent === 0) undo()
             done?.()
             return
           }
