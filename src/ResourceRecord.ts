@@ -467,8 +467,18 @@ export class TXTRecord extends ResourceRecord {
       ...fields
     })
 
-    // rdata:
-    this.txtRaw = misc.makeRawTXT(fields.txt || {})
+    // rdata: a clone gets the record itself and keeps its raw bytes, which
+    // the readable strings may not give back (bytes that are not UTF-8 turn
+    // into U+FFFD, three bytes each)
+    const raw = 'txtRaw' in fields ? (fields as TXTRecord).txtRaw : undefined
+    this.txtRaw = raw
+      ? Object.fromEntries(
+          Object.entries(raw).map(([key, value]) => [
+            key,
+            Buffer.isBuffer(value) ? Buffer.from(value) : value
+          ])
+        )
+      : misc.makeRawTXT(fields.txt || {})
     this.txt = misc.makeReadableTXT(fields.txt || {})
 
     if (wrapper) this._readRData(wrapper)

@@ -344,6 +344,17 @@ describe('ResourceRecord', function () {
         expect((roundTrip(record).again as TXTRecord).txt).to.eql({ ok: '1' })
       })
 
+      it('should keep a value that is not UTF-8 byte for byte, in a clone too', function () {
+        const str = Buffer.concat([Buffer.from('a='), Buffer.alloc(246, 0xff)])
+        const record = ResourceRecord.fromBuffer(makeRawTXT([str])) as TXTRecord
+        const clone = record.clone()
+
+        expect(clone.txtRaw.a).to.eql(Buffer.alloc(246, 0xff))
+        expect(clone.equals(record)).to.be.true
+        expect(() => roundTrip(clone)).to.not.throw()
+        expect(roundTrip(clone).bytes.equals(roundTrip(record).bytes)).to.be.true
+      })
+
       it('should keep a UTF-8 key as it is, byte for byte', function () {
         const str = Buffer.from('größe=1')
         const record = ResourceRecord.fromBuffer(makeRawTXT([str])) as TXTRecord
