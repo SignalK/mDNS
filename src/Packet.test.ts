@@ -8,11 +8,19 @@ import * as path from 'path'
 import _ from 'lodash'
 
 import { BufferWrapper } from './BufferWrapper.js'
-import { NSECRecord, ResourceRecord, TXTRecord } from './ResourceRecord.js'
-import { QueryRecord } from './QueryRecord.js'
+import {
+  AAAARecord,
+  ARecord,
+  NSECRecord,
+  PTRRecord,
+  ResourceRecord,
+  SRVRecord,
+  TXTRecord
+} from './ResourceRecord.js'
 import { RType } from './constants.js'
+import { QueryRecord } from './QueryRecord.js'
 
-import { Packet } from './Packet.js'
+import { MAX_PACKET_SIZE, Packet } from './Packet.js'
 import { Platform } from './Platform.js'
 
 describe('Packet', () => {
@@ -300,56 +308,256 @@ describe('Packet', () => {
     })
   })
 
+  describe('#isEmpty', () => {
+    it('should be true for a query without questions or known answers', () => {
+      expect(new Packet().isEmpty()).to.be.true
+    })
+
+    it('should be false for the known answers that continue a truncated query', () => {
+      const continuation = new Packet()
+      continuation.setAnswers([new PTRRecord({ name: '_http._tcp.local.', PTRDName: 'A' })])
+
+      expect(continuation.isEmpty()).to.be.false
+    })
+  })
+
   describe('#split', () => {
-    it('should split answers in half', () => {
-      const C = new TXTRecord({ name: 'C' })
-      const D = new TXTRecord({ name: 'D' })
-      const A = new TXTRecord({ name: 'A', additionals: [C] })
-      const B = new TXTRecord({ name: 'B', additionals: [D] })
+    const service = 'Instance._http._tcp.local.'
+    const host = 'host.local.'
 
-      const answerPacket = new Packet()
-      answerPacket.setAnswers([A, B])
-      answerPacket.setAdditionals([C, D])
-      answerPacket.setResponseBit()
+    // n entries of 244 bytes; validate() allows up to 1300 bytes of TXT
+    function txt(name: string, n: number) {
+      const entries = Array.from({ length: n }, (_, i) => [`k${i}`, 'x'.repeat(240)])
+      return new TXTRecord({ name, txt: Object.fromEntries(entries) })
+    }
 
-      const [one, two] = answerPacket.split()
+    const addresses = Array.from(
+      { length: 8 },
+      (_, i) => new AAAARecord({ name: host, address: `2001:db8::${i + 1}` })
+    )
 
-      expect(one.answers).to.eql([A])
-      expect(two.answers).to.eql([B])
-      expect(one.additionals).to.eql([C])
-      expect(two.additionals).to.eql([D])
+    const knownAnswers = Array.from(
+      { length: 60 },
+      (_, i) =>
+        new PTRRecord({ name: '_http._tcp.local.', PTRDName: `Instance ${i}._http._tcp.local.` })
+    )
+
+    function expectFits(packets: Packet[]) {
+      packets.forEach((packet) => {
+        expect(packet.toBuffer().length).to.be.at.most(MAX_PACKET_SIZE)
+      })
+    }
+
+    it('should fit an Ethernet frame over IPv6', () => {
+      expect(MAX_PACKET_SIZE).to.equal(1500 - 40 - 8)
     })
 
-    it('should split questions in half', () => {
-      const A = new QueryRecord({ name: 'C' })
-      const B = new QueryRecord({ name: 'D' })
-      const C = new TXTRecord({ name: 'A' })
-      const D = new TXTRecord({ name: 'B' })
+    it('should return a packet that fits as it is', () => {
+      const packet = new Packet()
+      packet.setQuestions([new QueryRecord({ name: service })])
+      packet.setAnswers(knownAnswers.slice(0, 2))
 
-      const queryPacket = new Packet()
-      queryPacket.setQuestions([A, B])
-      queryPacket.setAnswers([C, D])
+      const packets = packet.split()
 
-      const [one, two] = queryPacket.split()
-
-      expect(one.questions).to.eql([A, B])
-      expect(two.questions).to.eql([])
-      expect(one.answers).to.eql([C])
-      expect(two.answers).to.eql([D])
+      expect(packets).to.have.lengthOf(1)
+      expect(packets[0]).to.equal(packet)
     })
 
-    it('should give up and return empty packets for anything else...', () => {
-      const A = new QueryRecord({ name: 'C' })
-      const B = new QueryRecord({ name: 'D' })
+    it('should split a response into packets that fit', () => {
+      const packet = new Packet()
+      packet.setResponseBit()
+      packet.setAnswers([txt(service, 5), ...addresses])
+      expect(packet.toBuffer().length).to.be.above(MAX_PACKET_SIZE)
 
-      const unknownPacket = new Packet()
-      unknownPacket.setAnswers(<any[]>[A, B])
-      unknownPacket.setAuthorities(<any[]>[A, B])
+      const packets = packet.split()
 
-      const [one, two] = unknownPacket.split()
+      expect(packets.length).to.be.above(1)
+      expectFits(packets)
+      expect(packets.flatMap((p) => p.answers)).to.eql(packet.answers)
+      packets.forEach((p) => {
+        expect(p.header.QR).to.equal(1)
+        expect(p.header.AA).to.equal(1)
+        expect(p.header.TC).to.equal(0) // RFC 6762 18.5: never in multicast responses
+      })
+    })
 
-      expect(one.isEmpty()).to.be.true
-      expect(two.isEmpty()).to.be.true
+    it('should keep the additionals of an answer with it', () => {
+      const SRV = new SRVRecord({ name: service, target: host, port: 80 })
+      const PTR = new PTRRecord({
+        name: '_http._tcp.local.',
+        PTRDName: service,
+        additionals: [SRV, ...addresses]
+      })
+
+      const packet = new Packet()
+      packet.setResponseBit()
+      packet.setAnswers([txt('Other._http._tcp.local.', 5), PTR])
+      packet.setAdditionals([SRV, ...addresses])
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(2)
+      expectFits(packets)
+      expect(packets[0].additionals).to.be.empty
+      expect(packets[1].answers).to.eql([PTR])
+      expect(packets[1].additionals).to.eql([SRV, ...addresses])
+    })
+
+    it('should drop the additionals that do not fit with their answer', () => {
+      const first = txt(service, 5)
+      const second = txt('Other._http._tcp.local.', 5)
+      const PTR = new PTRRecord({
+        name: '_http._tcp.local.',
+        PTRDName: service,
+        additionals: [first, second]
+      })
+
+      const packet = new Packet()
+      packet.setResponseBit()
+      packet.setAnswers([PTR])
+      packet.setAdditionals([first, second])
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expectFits(packets)
+      expect(packets[0].answers).to.eql([PTR])
+      expect(packets[0].additionals).to.eql([first])
+    })
+
+    it('should send a record bigger than the limit alone', () => {
+      const huge = txt(service, 7)
+      const A = new ARecord({ name: host, address: '192.168.1.5' })
+
+      const packet = new Packet()
+      packet.setResponseBit()
+      packet.setAnswers([A, huge, ...addresses])
+
+      const packets = packet.split()
+
+      expect(packets.map((p) => p.answers)).to.eql([[A], [huge], addresses])
+      expect(packets[1].toBuffer().length).to.be.above(MAX_PACKET_SIZE)
+    })
+
+    it('should send the known answers that do not fit after the question, with TC set', () => {
+      const question = new QueryRecord({ name: '_http._tcp.local.', qtype: RType.PTR })
+      const packet = new Packet()
+      packet.setQuestions([question])
+      packet.setAnswers(knownAnswers)
+
+      const packets = packet.split()
+      const [first, ...rest] = packets
+
+      expect(packets.length).to.be.above(1)
+      expectFits(packets)
+      expect(first.questions).to.eql([question])
+      expect(packets.flatMap((p) => p.answers)).to.eql(knownAnswers)
+
+      // RFC 6762 7.2: the rest follows without questions, TC set on all but the last
+      expect(packets.map((p) => p.header.TC)).to.eql([...rest.map(() => 1), 0])
+      rest.forEach((p) => {
+        expect(p.questions).to.be.empty
+        expect(p.isQuery()).to.be.true
+        expect(p.isEmpty()).to.be.false
+      })
+    })
+
+    // 30 questions with distinct 63-byte labels are more than one packet holds
+    const manyQuestions = Array.from(
+      { length: 30 },
+      (_, i) => new QueryRecord({ name: `${String(i).padStart(2, '0')}${'q'.repeat(61)}.local.` })
+    )
+
+    it('should spread questions that do not fit in one packet over several', () => {
+      const packet = new Packet()
+      packet.setQuestions(manyQuestions)
+      packet.setAnswers(knownAnswers.slice(0, 5))
+      expect(packet.toBuffer().length).to.be.above(MAX_PACKET_SIZE)
+
+      const packets = packet.split()
+
+      expect(packets.length).to.be.above(1)
+      expectFits(packets)
+      expect(packets.flatMap((p) => p.questions)).to.eql(manyQuestions)
+      expect(packets.flatMap((p) => p.answers)).to.eql(knownAnswers.slice(0, 5))
+      expect(packets.map((p) => p.header.TC)).to.eql([...packets.slice(1).map(() => 1), 0])
+    })
+
+    it('should keep a legacy unicast response with too many questions within the limit', () => {
+      const packet = new Packet()
+      packet.header.ID = 4321
+      packet.setResponseBit()
+      packet.setQuestions(manyQuestions)
+      packet.setAnswers(addresses.slice(0, 1))
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expectFits(packets)
+      expect(packets[0].header.TC).to.equal(1)
+      const { questions } = packets[0]
+      expect(questions.length).to.be.within(1, manyQuestions.length - 1)
+      expect(questions).to.eql(manyQuestions.slice(0, questions.length))
+    })
+
+    it('should cut a legacy unicast response to one packet with TC set', () => {
+      const question = new QueryRecord({ name: host, qtype: RType.AAAA })
+
+      const packet = new Packet()
+      packet.header.ID = 4321
+      packet.setResponseBit()
+      packet.setQuestions([question])
+      packet.setAnswers([txt(service, 5), ...addresses])
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expectFits(packets)
+      expect(packets[0].header.ID).to.equal(4321)
+      expect(packets[0].header.TC).to.equal(1) // RFC 6762 18.5
+      expect(packets[0].questions).to.eql([question])
+
+      // the answers that fit, in order; the rest is left out
+      const { answers } = packets[0]
+      expect(answers.length).to.be.within(1, packet.answers.length - 1)
+      expect(answers).to.eql(packet.answers.slice(0, answers.length))
+    })
+
+    it('should not set TC on a legacy unicast response that only lost additionals', () => {
+      const first = txt(service, 5)
+      const second = txt('Other._http._tcp.local.', 5)
+      const PTR = new PTRRecord({
+        name: '_http._tcp.local.',
+        PTRDName: service,
+        additionals: [first, second]
+      })
+
+      const packet = new Packet()
+      packet.header.ID = 4321
+      packet.setResponseBit()
+      packet.setQuestions([new QueryRecord({ name: '_http._tcp.local.' })])
+      packet.setAnswers([PTR])
+      packet.setAdditionals([first, second])
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expectFits(packets)
+      expect(packets[0].header.TC).to.equal(0)
+      expect(packets[0].answers).to.eql([PTR])
+      expect(packets[0].additionals).to.eql([first])
+    })
+
+    it('should not split a probe', () => {
+      const packet = new Packet()
+      packet.setQuestions([new QueryRecord({ name: service })])
+      packet.setAuthorities([txt(service, 5), ...addresses])
+      expect(packet.toBuffer().length).to.be.above(MAX_PACKET_SIZE)
+
+      const packets = packet.split()
+
+      expect(packets).to.have.lengthOf(1)
+      expect(packets[0]).to.equal(packet)
     })
   })
 

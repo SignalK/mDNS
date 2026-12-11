@@ -521,6 +521,60 @@ describe('Responder', () => {
       responder.stop()
     })
 
+    it('should answer every question of a query split over several packets', () => {
+      const { responder, probe } = harness(records, bridgeable)
+      responder.start()
+      probe.emit('complete')
+      const answer = sinon.spy(responder as any, '_answer')
+      const origin = { address: '192.168.1.9', port: 5353 }
+
+      // questions that did not fit in one packet: each packet but the last has TC set
+      const q1 = new QueryRecord({ name: fullname, qtype: RType.SRV })
+      const q2 = new QueryRecord({ name: fullname, qtype: RType.TXT })
+      const q3 = new QueryRecord({ name: 'other.local.' })
+      const packets = [[q1], [q2], [q3]].map((questions, i) => {
+        const packet = new Packet(undefined, origin)
+        packet.setQuestions(questions)
+        packet.header.TC = i < 2 ? 1 : 0
+        return packet
+      })
+      packets[1].setAnswers([SRV_1])
+
+      packets.forEach((packet) => responder._onQuery(packet))
+      expect(answer).to.not.have.been.called
+
+      vi.advanceTimersByTime(500)
+
+      expect(answer).to.have.been.calledOnce
+      const [, knownAnswers, questions] = answer.firstCall.args
+      expect(questions).to.eql([q1, q2, q3])
+      expect(knownAnswers).to.eql([SRV_1])
+      responder.stop()
+    })
+
+    it('should answer a finished truncated query before a new one from the same host', () => {
+      const { responder, probe } = harness(records, bridgeable)
+      responder.start()
+      probe.emit('complete')
+      const answer = sinon.spy(responder as any, '_answer')
+      const { first, rest } = truncatedQuery()
+      rest.header.TC = 0
+
+      responder._onQuery(first)
+      responder._onQuery(rest) // the last packet of the first query
+
+      const next = new Packet(undefined, first.origin)
+      next.setQuestions([new QueryRecord({ name: fullname, qtype: RType.TXT })])
+      next.header.TC = 1
+      responder._onQuery(next)
+
+      expect(answer).to.have.been.calledOnceWith(first, [SRV_1])
+      vi.advanceTimersByTime(500)
+      expect(answer).to.have.been.calledTwice
+      expect(answer.secondCall.args[0]).to.equal(next)
+      responder.stop()
+    })
+
     it('should drop a truncated query when it stops meanwhile', () => {
       const { responder, probe } = harness(records, bridgeable)
       responder.start()

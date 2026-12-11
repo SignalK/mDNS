@@ -245,8 +245,9 @@ export class Query extends EventEmitter {
     // add known answers (with adjusted TTLs) to the outgoing packet
     const packet = this._addKnownAnswers(this._queuedPacket)
 
-    // an empty packet (every question already answered) is not sent
-    if (!packet.isEmpty()) this._intf.send(packet)
+    // nothing left to ask (every question answered or suppressed): known
+    // answers alone would look like the rest of a truncated query
+    if (packet.questions.length) this._intf.send(packet)
 
     // queue next. the packet is prepared in advance for duplicate question checks
     if (this._isContinuous) {

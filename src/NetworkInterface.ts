@@ -843,58 +843,75 @@ export class NetworkInterface extends EventEmitter {
       return
     }
 
-    if (packet.isAnswer() && !destination) {
-      //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
-      const records = [...packet.answers, ...packet.additionals]
-      this._history.addEach(records)
+    // RFC 6762 17: a packet has to fit in one frame, a bigger one goes out as several
+    const packets = packet.split()
+    const done = callback && misc.after_n(callback, sockets.length * packets.length)
 
-      // history.clear() on stop drops this listener, so it is added again here
-      if (!this._history.listenerCount('expired')) this._history.on('expired', this._forgetSender)
-      records.forEach((record) => {
-        if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
-      })
-    }
+    packets.forEach((part) => {
+      // Records go into the history as the part is sent, so that a response
+      // right after this one sees them. If no socket sends the part, what it
+      // changed in the history is taken back.
+      let undo = () => {}
 
-    const done = callback && misc.after_n(callback, sockets.length)
-    const buf = packet.toBuffer()
+      if (part.isAnswer() && !destination) {
+        //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
+        const records = [...part.answers, ...part.additionals]
+        const added = records.filter((record) => !this._history.has(record))
+        const senders = new Map(
+          records.map((record) => [record.hash, this._sentBy.get(record.hash)])
+        )
+        this._history.addEach(records)
 
-    // send packet on each socket
-    sockets.forEach((socket) => {
-      const family = socket.address().family
-      const port = destination ? destination.port : MDNS_PORT
-      const address = destination ? destination.address : MDNS_ADDRESS[<'IPv4' | 'IPv6'>family]
+        // history.clear() on stop drops this listener, so it is added again here
+        if (!this._history.listenerCount('expired')) this._history.on('expired', this._forgetSender)
+        records.forEach((record) => {
+          // every part goes out for the packet's sender
+          if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
+        })
 
-      // the outgoing list _should_ only have a few at any given time
-      // but just in case, make sure it doesn't grow indefinitely
-      //if (debug.isEnabled && this._buffers.length < 10) this._buffers.push(buf);
-
-      // [debug]: ${this._id} (${family}) -> ${address}:${port}\n\n--> ${packet}\n\n
-
-      socket.send(buf, 0, buf.length, port, address, (err) => {
-        if (!err) {
-          done?.()
-          return
+        undo = () => {
+          // deleting from the history also forgets the sender ('expired')
+          added.forEach((record) => this._history.delete(record))
+          senders.forEach((sender, hash) => {
+            if (this._sentBy.has(hash)) this._sentBy.set(hash, sender)
+          })
         }
+      }
 
-        const code = (err as NodeJS.ErrnoException).code ?? ''
+      const buf = part.toBuffer()
+      let unsent = sockets.length
 
-        if (TRANSIENT_SEND_ERRORS.has(code)) {
-          debug(`${this._id}: could not send to ${address}: ${code}`)
-          done?.()
-          return
-        }
+      // send packet on each socket
+      sockets.forEach((socket) => {
+        const family = socket.address().family
+        const port = destination ? destination.port : MDNS_PORT
+        const address = destination ? destination.address : MDNS_ADDRESS[<'IPv4' | 'IPv6'>family]
 
-        // any other error goes to the handler:
-        if (code !== 'EMSGSIZE') {
+        // the outgoing list _should_ only have a few at any given time
+        // but just in case, make sure it doesn't grow indefinitely
+        //if (debug.isEnabled && this._buffers.length < 10) this._buffers.push(buf);
+
+        // [debug]: ${this._id} (${family}) -> ${address}:${port}\n\n--> ${packet}\n\n
+
+        socket.send(buf, 0, buf.length, port, address, (err) => {
+          if (!err) {
+            done?.()
+            return
+          }
+
+          const code = (err as NodeJS.ErrnoException).code ?? ''
+
+          // EMSGSIZE too: packets are already split by size, so one that is
+          // still too big holds a single record that no split can help
+          if (TRANSIENT_SEND_ERRORS.has(code) || code === 'EMSGSIZE') {
+            debug(`${this._id}: could not send to ${address}: ${code}`)
+            if (--unsent === 0) undo()
+            done?.()
+            return
+          }
+
+          // any other error goes to the handler:
           this._onError(err)
-          return
-        }
-
-        // split big packets up and resend:
-        // [debug]: Packet too big to send, splitting;
-
-        packet.split().forEach((half) => {
-          this.send(half, destination, callback)
         })
       })
     })

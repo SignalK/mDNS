@@ -27,6 +27,14 @@ export interface PacketHeader {
 }
 
 /**
+ * The biggest packet that still fits in one Ethernet or Wi-Fi frame (RFC 6762
+ * section 17): an MTU of 1500 bytes less the IPv6 (40) and UDP (8) headers.
+ * Node cannot read the MTU of an interface, and the same packet goes out over
+ * IPv4 too, so this uses the smaller IPv6 payload for both.
+ */
+export const MAX_PACKET_SIZE = 1500 - 40 - 8
+
+/**
  * mDNS Packet
  * @class
  *
@@ -236,9 +244,12 @@ export class Packet {
   }
 
   isEmpty() {
-    return this.isAnswer()
-      ? !this.answers.length // responses have to have answers
-      : !this.questions.length // queries/probes have to have questions
+    // responses have to have answers
+    if (this.isAnswer()) return !this.answers.length
+
+    // queries/probes have to have questions, except the packets that carry the
+    // rest of a truncated query's known answers (RFC 6762 7.2)
+    return !this.questions.length && !this.answers.length
   }
 
   isLegacy() {
@@ -279,34 +290,58 @@ export class Packet {
     )
   }
 
-  split() {
-    const one = new Packet()
-    const two = new Packet()
+  /**
+   * Splits the packet into packets of at most `limit` bytes (RFC 6762 section
+   * 17), keeping the order of its records. A packet that fits is returned as
+   * it is, and a single record bigger than the limit goes alone.
+   *
+   * - A query sends its questions, as many per packet as fit, then its known
+   *   answers, the first ones with the last questions and the rest in packets
+   *   without questions. All but the last packet have the TC bit set
+   *   (section 7.2).
+   * - A response sends each answer with those of its additionals that fit.
+   *   TC stays zero (section 18.5).
+   * - A legacy unicast response (one with questions) is a conventional DNS
+   *   response and can only be one packet: the questions that fit, then the
+   *   answers that fit, then the additionals that fit, with TC set if
+   *   questions or answers were left out. A conventional querier asks one
+   *   question, so in practice only answers are cut.
+   * - A probe stays whole: tiebreaking (section 8.2.1) compares all records of
+   *   a name, and a probe holds the records of one name.
+   */
+  split(limit = MAX_PACKET_SIZE): Packet[] {
+    if (this.isProbe() || this.toBuffer().length <= limit) return [this]
 
-    one.header = Object.assign({}, this.header)
-    two.header = Object.assign({}, this.header)
-    one.sender = two.sender = this.sender
+    // one record per group, so that each joins a packet only while it fits
+    const questions = this.questions.map((question) => ({ questions: [question] }))
+    const answers = this.answers.map((answer) => ({ answers: [answer] }))
 
     if (this.isQuery()) {
-      one.header.TC = 1
-
-      one.setQuestions(this.questions)
-      two.setQuestions([])
-
-      one.setAnswers(this.answers.slice(0, Math.ceil(this.answers.length / 2)))
-      two.setAnswers(this.answers.slice(Math.ceil(this.answers.length / 2)))
+      const packets = pack(this.header, limit, [...questions, ...answers])
+      packets.forEach((packet, i) => (packet.header.TC = i < packets.length - 1 ? 1 : 0))
+      return packets
     }
 
-    if (this.isAnswer()) {
-      one.setAnswers(this.answers.slice(0, Math.ceil(this.answers.length / 2)))
-      two.setAnswers(this.answers.slice(Math.ceil(this.answers.length / 2)))
-
-      one.setAdditionals(one.answers.flatMap((a) => a.additionals))
-      two.setAdditionals(two.answers.flatMap((a) => a.additionals))
+    if (this.questions.length) {
+      const [first, ...cut] = pack(this.header, limit, [...questions, ...answers])
+      const [packet] = pack(this.header, limit, [
+        { questions: first.questions, answers: first.answers, additionals: this.additionals }
+      ])
+      packet.header.TC = cut.length ? 1 : 0
+      return [packet]
     }
 
-    // if it can't split packet, just return empties and hope for the best...
-    return [one, two]
+    // each answer takes the additionals it lists that this packet carries
+    const additionals = new RecordCollection(this.additionals)
+
+    return pack(
+      this.header,
+      limit,
+      this.answers.map((answer) => ({
+        answers: [answer],
+        additionals: answer.additionals.flatMap((record) => additionals.get(record) ?? [])
+      }))
+    )
   }
 
   /**
@@ -363,4 +398,57 @@ export class Packet {
 
     return str
   }
+}
+
+/** Records that go out in the same packet, the additionals only if they fit. */
+interface RecordGroup {
+  questions?: QueryRecord[]
+  answers?: ResourceRecord[]
+  additionals?: ResourceRecord[]
+}
+
+/** A new packet with the given header and the records of all groups. */
+function makePacket(header: PacketHeader, ...groups: RecordGroup[]) {
+  const packet = new Packet()
+  packet.header = { ...header }
+
+  groups.forEach(({ questions = [], answers = [], additionals = [] }) => {
+    packet.setQuestions([...packet.questions, ...questions])
+    packet.setAnswers([...packet.answers, ...answers])
+    packet.setAdditionals([...new Set([...packet.additionals, ...additionals])])
+  })
+
+  return packet
+}
+
+/**
+ * Packs groups of records, in order, into packets of at most `limit` bytes. A
+ * group that does not fit in the last packet starts a new one, which leaves
+ * out the group's additionals that do not fit. What is left goes in even if
+ * it is bigger than the limit, as a single record can be.
+ */
+function pack(header: PacketHeader, limit: number, groups: RecordGroup[]) {
+  const fits = (packet: Packet) => packet.toBuffer().length <= limit
+  const packets: Packet[] = []
+
+  groups.forEach((group) => {
+    const last = packets.length - 1
+    const joined = last >= 0 && makePacket(header, packets[last], group)
+
+    if (joined && fits(joined)) {
+      packets[last] = joined
+      return
+    }
+
+    let packet = makePacket(header, { ...group, additionals: [] })
+
+    group.additionals?.forEach((record) => {
+      const added = makePacket(header, packet, { additionals: [record] })
+      if (fits(added)) packet = added
+    })
+
+    packets.push(packet)
+  })
+
+  return packets
 }
