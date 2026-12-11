@@ -65,6 +65,12 @@ export class Packet {
   }
 
   origin: NetworkPort
+
+  /**
+   * The response sending this packet, if any. The interface notes it for each
+   * record it multicasts, and the halves of a split packet keep it.
+   */
+  sender?: string
   header: PacketHeader = {
     ID: 0,
     QR: 0,
@@ -94,12 +100,16 @@ export class Packet {
     const readQuestion = () => QueryRecord.fromBuffer(wrapper)
     const readRecord = () => ResourceRecord.fromBuffer(wrapper)
 
+    // a malformed record is left out, the records after it are still read
+    const readRecords = (count: number) =>
+      misc.map_n(readRecord, count).filter((record): record is ResourceRecord => !!record)
+
     this.header = this.parseHeader(wrapper)
 
     this.questions = misc.map_n(readQuestion, this.header.QDCount)
-    this.answers = misc.map_n(readRecord, this.header.ANCount)
-    this.authorities = misc.map_n(readRecord, this.header.NSCount)
-    this.additionals = misc.map_n(readRecord, this.header.ARCount)
+    this.answers = readRecords(this.header.ANCount)
+    this.authorities = readRecords(this.header.NSCount)
+    this.additionals = readRecords(this.header.ARCount)
   }
 
   /**
@@ -275,6 +285,7 @@ export class Packet {
 
     one.header = Object.assign({}, this.header)
     two.header = Object.assign({}, this.header)
+    one.sender = two.sender = this.sender
 
     if (this.isQuery()) {
       one.header.TC = 1

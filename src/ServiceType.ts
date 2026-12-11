@@ -1,5 +1,6 @@
 import { ValidationError } from './ValidationError.js'
 import * as validate from './validate.js'
+import * as misc from './misc.js'
 
 /**
  * Used by Advertisement and Browser to represent an mDNS service type, consisting of a service name, a protocol
@@ -103,7 +104,10 @@ export class ServiceType {
   get dnsNames() {
     if (this.subtypes.length === 0) return [`${this.name}.${this.protocol}`]
 
-    return this.subtypes.map((subtype) => `${subtype}._sub.${this.name}.${this.protocol}`)
+    // a dot in a subtype is part of its label: "sub\.type._sub._http._tcp"
+    return this.subtypes.map(
+      (subtype) => `${misc.escapeLabel(subtype)}._sub.${this.name}.${this.protocol}`
+    )
   }
 
   /**

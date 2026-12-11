@@ -12,6 +12,7 @@ import { debug } from './log.js'
 import { NetworkPort } from './NetworkPort.js'
 import { networkWatcher } from './NetworkWatcher.js'
 import { ResourceRecord } from './ResourceRecord.js'
+import { RecordCollection } from './RecordCollection.js'
 
 const MDNS_PORT = 5353
 const MDNS_ADDRESS = { IPv4: '224.0.0.251', IPv6: 'FF02::FB' }
@@ -30,11 +31,14 @@ const TRANSIENT_SEND_ERRORS = new Set([
 ])
 
 /**
- * Whether the shared interface may send a unicast response to this address
- * (RFC 6762, section 11). It does not know where the query arrived, so:
- * loopback, link-local, or any address on a network one of the host's
- * interfaces is directly attached to. A querier elsewhere has to discard our
- * response anyway, so a private range alone (10/8, fc00::/7, ...) is not enough.
+ * Whether an address is on the local link of the shared interface (RFC 6762,
+ * sections 6 and 11): it takes packets from and sends unicast responses to
+ * these only. It does not know where a packet arrived, so: loopback,
+ * link-local, or any address on a network one of the host's interfaces is
+ * directly attached to, which includes the host's own addresses. A querier
+ * elsewhere has to discard our response anyway, so a private range alone
+ * (10/8, fc00::/7, ...) is not enough. The host's addresses are read each
+ * time, so a network the host just joined or left counts at once.
  *
  * ::1, fe80::/10, 127.0.0.0/8, 169.254.0.0/16, directly attached networks
  */
@@ -132,6 +136,38 @@ function isExternalIPv6({ family, internal }: os.NetworkInterfaceInfo) {
   return family === 'IPv6' && !internal
 }
 
+/**
+ * The host interface whose network an address is on: the one a scoped IPv6
+ * address names, otherwise the one with a subnet that holds the address.
+ * Undefined when the address is on none of the host's networks, or on a
+ * subnet that several interfaces have (separate links may reuse one).
+ */
+function networkOf(address: string) {
+  const interfaces = Platform.getNetworkInterfaces()
+  const zone = zoneOf(address)
+  const ipv4 = isIPv4(address)
+
+  const matches = Object.keys(interfaces).filter((name) =>
+    (interfaces[name] ?? []).some((addr) => {
+      if (zone !== undefined) return name === zone || String(addr.scopeid) === zone
+      if (!addr.netmask || (addr.family === 'IPv4') !== ipv4) return false
+
+      if (ipv4) {
+        const subnet = { network: ipv4ToInt(addr.address), mask: ipv4ToInt(addr.netmask) }
+        return inSubnet(ipv4ToInt(address), subnet)
+      }
+
+      const mask = ipv6ToBigInt(addr.netmask)
+      return (ipv6ToBigInt(address) & mask) === (ipv6ToBigInt(addr.address) & mask)
+    })
+  )
+
+  // an unscoped address on a subnet that more than one interface has does
+  // not name one link
+  if (zone === undefined && matches.length > 1) return undefined
+  return matches[0]
+}
+
 function findInterfaceName(address: string) {
   const interfaces = Platform.getNetworkInterfaces()
 
@@ -186,6 +222,10 @@ export class NetworkInterface extends EventEmitter {
   private _networkHandler = () => this._onNetworkChange()
   cache: ExpiringRecordCollection
   private _history: ExpiringRecordCollection
+  // which response last multicast each record, by record hash, for as long as
+  // the history holds the record
+  private _sentBy = new Map<string, string | undefined>()
+  private _forgetSender = (record: ResourceRecord) => this._sentBy.delete(record.hash)
 
   /**
    * outgoing packet buffers (debugging)
@@ -574,10 +614,11 @@ export class NetworkInterface extends EventEmitter {
   /**
    * Whether an address belongs to this interface. Sockets on the mDNS port
    * receive the group's packets from every interface of the host, so a named
-   * interface takes packets from, and answers to, only its own networks.
+   * interface takes packets from, and answers to, only its own networks. The
+   * shared interface takes packets from the local link (see _isFromLocalLink).
    */
   private _isOnOwnNetwork(address: string) {
-    if (!this._named) return true
+    if (!this._named) return this._isFromLocalLink(address)
 
     if (isIPv4(address)) {
       const ip = ipv4ToInt(address)
@@ -591,6 +632,35 @@ export class NetworkInterface extends EventEmitter {
     const ip = ipv6ToBigInt(address)
     return this._subnets6.some(({ network, mask }) => (ip & mask) === (network & mask))
   }
+
+  /**
+   * Whether a packet the shared interface received came from the local link
+   * (RFC 6762, section 11). Section 11 counts a packet sent to 224.0.0.251 or
+   * ff02::fb as local whatever its source, and checks the source only of one
+   * sent by unicast. Node does not tell the two apart, so each family gets
+   * one rule:
+   *
+   * - IPv4 is taken from any source. That keeps devices working that share
+   *   the link with an unrelated or broken address, the case section 11 names.
+   *   Unicast from off the link rarely reaches a host behind NAT.
+   * - IPv6 sources must be link-local or on an on-link prefix. Every IPv6
+   *   interface has a link-local address, and a sender picks it as the source
+   *   for the link-scope ff02::fb (RFC 6724, rule 2), so a neighbour passes
+   *   even with an unrelated global address. Global IPv6 addresses are often
+   *   reachable from outside, and accepting any source would let a remote
+   *   host send spoofed answers by unicast, the attack section 11 is there
+   *   to stop.
+   *
+   * An interface that does not join the group only gets unicast and checks
+   * both families.
+   */
+  private _isFromLocalLink(address: string) {
+    if (this._joinsGroup && isIPv4(address)) return true
+    return isLocal(address)
+  }
+
+  /** Whether the sockets join the mDNS group (a disposable interface does not) */
+  protected _joinsGroup = true
 
   private _isOwnZone(zone: string) {
     const own = Platform.getNetworkInterfaces()[this._id] ?? []
@@ -653,6 +723,7 @@ export class NetworkInterface extends EventEmitter {
     }
 
     if (packet.isQuery()) {
+      this._observeQuery(packet)
       this.emit('query', packet)
     }
   }
@@ -670,15 +741,65 @@ export class NetworkInterface extends EventEmitter {
 
     const incomingRecords = [...packet.answers, ...packet.additionals]
     const fromThisHost = packet.isLocal()
+    const network = fromThisHost ? undefined : this._networkOf(packet.origin.address)
 
     incomingRecords.forEach((record) => {
       if (record.isUnique) this.cache.flushRelated(record)
-      this.cache.add(record, fromThisHost)
+      this.cache.add(record, fromThisHost, network)
     })
+  }
+
+  /**
+   * Passive Observation Of Failures (RFC 6762, section 10.5): tells the cache
+   * which of its records another host's query should get in a multicast
+   * answer, so it can flush those whose owner stays silent.
+   */
+  private _observeQuery(packet: Packet) {
+    // Legacy queries and QU questions may be answered by unicast, which this
+    // host does not see. The known answers of a truncated query go on in more
+    // packets (section 7.2) that may be lost, so what they suppress is unsure.
+    if (packet.isLegacy() || packet.header.TC) return
+
+    const knownAnswers = new RecordCollection(packet.answers)
+    const expected = packet.questions
+      .filter((question) => !question.QU)
+      .flatMap((question) => this.cache.expectedAnswers(question, knownAnswers))
+      // records this interface multicast are ours: we answer for them
+      .filter((record) => !this._history.has(record))
+
+    // our own queries come back to us, but say nothing about other hosts
+    if (!expected.length || packet.isLocal()) return
+
+    const network = this._networkOf(packet.origin.address)
+    if (network === undefined) return
+
+    expected.forEach((record) => this.cache.expectAnswer(record, network))
+  }
+
+  /**
+   * The network a packet came from, as far as its address tells: a query is
+   * heard only by the hosts on its own network. A named interface takes
+   * packets from its own networks only, yet on Linux its socket also gets the
+   * group packets of the host's other links (IP_MULTICAST_ALL). If another
+   * link uses the same subnet, the address names no link, as on the shared
+   * interface.
+   */
+  private _networkOf(address: string) {
+    const network = networkOf(address)
+    if (!this._named) return network
+    return network === this._id ? this._id : undefined
   }
 
   hasRecentlySent(record: ResourceRecord, range = 1) {
     return this._history.hasAddedWithin(record, range)
+  }
+
+  /**
+   * Which response last multicast the record on this interface (the packet's
+   * sender), if it was sent and the sender was named.
+   */
+  lastSentBy(record: ResourceRecord) {
+    return this._sentBy.get(record.hash)
   }
 
   /**
@@ -724,7 +845,14 @@ export class NetworkInterface extends EventEmitter {
 
     if (packet.isAnswer() && !destination) {
       //console.error(`[debug.verbose]: Adding outgoing multicast records to history`);
-      this._history.addEach([...packet.answers, ...packet.additionals])
+      const records = [...packet.answers, ...packet.additionals]
+      this._history.addEach(records)
+
+      // history.clear() on stop drops this listener, so it is added again here
+      if (!this._history.listenerCount('expired')) this._history.on('expired', this._forgetSender)
+      records.forEach((record) => {
+        if (this._history.has(record)) this._sentBy.set(record.hash, packet.sender)
+      })
     }
 
     const done = callback && misc.after_n(callback, sockets.length)
@@ -799,6 +927,7 @@ export class NetworkInterface extends EventEmitter {
 
     this.cache.clear()
     this._history.clear()
+    this._sentBy.clear()
 
     this._usingMe = 0
     this._isBound = false

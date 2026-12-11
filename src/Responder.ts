@@ -88,6 +88,7 @@ class ConflictCounter {
  * @emits 'probingComplete' when probing has completed successfully
  * @emits 'rename' w/ new name whenever a conflict forces a rename
  * @emits 'error'
+ * @emits 'stopped' when it reaches the stopped state
  */
 
 /**
@@ -204,7 +205,7 @@ export class Responder extends StateMachine {
         this._timers.clear('timeout')
 
         // announce verified records to the network, unless probing finished
-        // early because they were already known
+        // early because a live answer has just carried the same records
         if (!skipAnnounce) this._sendAnnouncement(3)
 
         // emit last
@@ -251,8 +252,9 @@ export class Responder extends StateMachine {
         const newName = this._rename(oldName)
 
         // Instance._http._tcp.local. -> Instance (2)._http._tcp.local.
+        // The instance is the first label, with its dots escaped.
         const oldFull = this._fullname
-        const newFull = this._fullname.replace(oldName, newName)
+        const newFull = misc.fqdn(misc.escapeLabel(newName), ...misc.splitLabels(oldFull).slice(1))
 
         this._instance = newName
         this._fullname = newFull
@@ -301,7 +303,7 @@ export class Responder extends StateMachine {
     },
 
     // Terminal state. Cleans up any existing timers and stops listening to
-    // interfaces. Emits any errors, like from probing timeouts.
+    // interfaces. Emits any errors, like from probing timeouts, then 'stopped'.
     stopped: {
       enter: (err?: Error) => {
         // [debug]: Responder stopping (${this._id});
@@ -313,6 +315,7 @@ export class Responder extends StateMachine {
         this._removeListeners()
 
         if (err) this.emit('error', err)
+        this.emit('stopped')
 
         // override this.transition, because responder is stopped now
         // (shouldn't ever be a problem anyway, mostly for debugging)
@@ -443,8 +446,12 @@ export class Responder extends StateMachine {
   /**
    * Probes records on each interface, call onSuccess when all probes have
    * completed successfully or calls onFail as soon as one probes fails. Probes
-   * may finish early in some situations. If they do, onSuccess is called with
-   * `true` to indicate that.
+   * finish early when a live answer carries exactly our records. If they do,
+   * onSuccess is called with `true` to indicate that.
+   *
+   * The cache is not consulted (RFC 6762 8.1): it also holds our own records,
+   * which come back over the loopback, and records of hosts that may be gone.
+   * Only live answers decide whether probing succeeds or fails.
    */
   private _sendProbe(onSuccess: (finishedEarly: boolean) => void, onFail: () => void) {
     // [debug]: Sending probes for "${this._fullname}". (${this._id});
@@ -452,18 +459,6 @@ export class Responder extends StateMachine {
 
     // only unique records need to be probed
     const records = this._records.filter((record) => record.isUnique)
-
-    // finish early if exact copies are found in the cache
-    if (records.every((record) => this._interface.cache.has(record))) {
-      // [debug]: All records found in cache, skipping probe...;
-      return onSuccess(true)
-    }
-
-    // skip network trip if any conflicting records are found in cache
-    if (records.some((record) => this._interface.cache.hasConflictWith(record))) {
-      // [debug]: Conflict found in cache, renaming...;
-      return onFail()
-    }
 
     this.createProbe()
       .add(records)

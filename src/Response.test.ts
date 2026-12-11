@@ -5,7 +5,8 @@ import sinon from 'sinon'
 import _ from 'lodash'
 
 import { Packet } from './Packet.js'
-import { ARecord, NSECRecord, PTRRecord, TXTRecord } from './ResourceRecord.js'
+import { ARecord, NSECRecord, PTRRecord, ResourceRecord, TXTRecord } from './ResourceRecord.js'
+import { ExpiringRecordCollection } from './ExpiringRecordCollection.js'
 import { GoodbyeResponse, MulticastResponse, UnicastResponse } from './Response.js'
 
 import * as Fake from './test-mocks.js'
@@ -104,7 +105,7 @@ describe('MulticastResponse', () => {
   describe('#_send()', () => {
     it('should not reschedule if out of repeats', () => {
       const response = new MulticastResponse(intf, offswitch)
-      sinon.stub(response, '_suppressRecents')
+      sinon.stub(response, '_suppressRecents').returns(new Packet())
 
       response._send()
 
@@ -113,7 +114,7 @@ describe('MulticastResponse', () => {
 
     it('should reschedule next response, doubling delay', () => {
       const response = new MulticastResponse(intf, offswitch)
-      sinon.stub(response, '_suppressRecents')
+      sinon.stub(response, '_suppressRecents').returns(new Packet())
       sinon.stub(response, '_makePacket')
       sinon.stub(response, 'stop')
 
@@ -132,6 +133,79 @@ describe('MulticastResponse', () => {
 
       vi.advanceTimersByTime(4_000)
       expect(intf.send).to.not.have.callCount(4)
+    })
+  })
+
+  describe('repeats, with the interface history', () => {
+    // An interface that records outgoing answers and additionals, and their
+    // sender, like the real one, so recently sent records are suppressed by time.
+    function recordingInterface() {
+      const history = new ExpiringRecordCollection([], 'history')
+      const sentBy = new Map<string, string | undefined>()
+      const recording = Fake.NetworkInterface()
+
+      // what another response sending the packet does to the history
+      const sendOther = (packet: Packet) => {
+        const records = [...packet.answers, ...packet.additionals]
+        history.addEach(records)
+        records.forEach((record) => sentBy.set(record.hash, packet.sender))
+      }
+
+      recording.send.callsFake((packet: Packet, _destination?: unknown, callback?: () => void) => {
+        sendOther(packet)
+        callback?.()
+      })
+      recording.hasRecentlySent.callsFake((record: ResourceRecord, range = 1) =>
+        history.hasAddedWithin(record, range)
+      )
+      recording.lastSentBy.callsFake((record: ResourceRecord) => sentBy.get(record.hash))
+      return { recording, sendOther }
+    }
+
+    const fromOther = (answers: ResourceRecord[], additionals: ResourceRecord[] = []) => {
+      const packet = new Packet().setResponseBit()
+      packet.setAnswers(answers)
+      packet.setAdditionals(additionals)
+      packet.sender = 'another response'
+      return packet
+    }
+
+    const sent = (recording: ReturnType<typeof Fake.NetworkInterface>) =>
+      recording.send.getCalls().map((call) => (call.args[0] as Packet).answers.length)
+
+    it('should send its answers again on the repeat one second later', () => {
+      const { recording } = recordingInterface()
+      const TXT = new TXTRecord({ name: 'TXT' })
+
+      new MulticastResponse(recording, offswitch).add(TXT).repeat(3).start()
+      vi.advanceTimersByTime(3_000)
+
+      expect(sent(recording)).to.eql([1, 1, 1])
+    })
+
+    it('should leave out answers another response sent since', () => {
+      const { recording, sendOther } = recordingInterface()
+      const TXT = new TXTRecord({ name: 'TXT' })
+
+      new MulticastResponse(recording, offswitch).add(TXT).repeat(3).start()
+      vi.advanceTimersByTime(500)
+      sendOther(fromOther([TXT]))
+      vi.advanceTimersByTime(2_500)
+
+      expect(sent(recording)).to.eql([1, 0, 1])
+    })
+
+    it('should leave out an answer another response sent in the same millisecond', () => {
+      const { recording, sendOther } = recordingInterface()
+      const A = new ARecord({ name: 'host.local.', address: '192.168.1.5' })
+
+      new MulticastResponse(recording, offswitch).add(A).repeat(3).start()
+      vi.advanceTimersByTime(0)
+      // a service response carrying the address record as an additional
+      sendOther(fromOther([new PTRRecord({ name: '_http._tcp.local.' })], [A]))
+      vi.advanceTimersByTime(3_000)
+
+      expect(sent(recording)).to.eql([1, 0, 1])
     })
   })
 
