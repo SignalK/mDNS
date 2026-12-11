@@ -382,6 +382,36 @@ describe('Responder', () => {
       expect(host._rename('host')).to.equal('host-2')
       expect(host._rename('host-2')).to.equal('host-3')
     })
+
+    it('should keep a renamed label within 63 bytes', () => {
+      const dotted = 'a'.repeat(60) + '.xy' // 63 bytes, one label since dots stay inside it
+      const renamed = responder._rename(dotted)
+
+      expect(Buffer.byteLength(renamed)).to.be.at.most(63)
+      expect(renamed).to.equal('a'.repeat(59) + ' (2)')
+      expect(Buffer.byteLength(responder._rename(renamed))).to.be.at.most(63)
+      expect(responder._rename(renamed)).to.equal('a'.repeat(59) + ' (3)')
+    })
+
+    it('should cut a long name at whole characters', () => {
+      const name = 'ö'.repeat(31) + 'a' // 63 bytes
+      const renamed = responder._rename(name)
+
+      expect(Buffer.byteLength(renamed)).to.be.at.most(63)
+      expect(renamed).to.equal('ö'.repeat(29) + ' (2)')
+      expect(renamed).to.not.include('\ufffd')
+    })
+
+    it('should keep a renamed host name within 63 bytes', () => {
+      const host = harness([new ARecord({ name: 'host.local.', address: '1.1.1.1' })]).responder
+
+      expect(host._rename('h'.repeat(63))).to.equal('h'.repeat(61) + '-2')
+      expect(host._rename('h'.repeat(61) + '-9')).to.equal('h'.repeat(60) + '-10')
+    })
+
+    it('should keep short dotted names as they are', () => {
+      expect(responder._rename('Dr. Möwe 2')).to.equal('Dr. Möwe 2 (2)')
+    })
   })
 
   describe('#_onProbe()', () => {

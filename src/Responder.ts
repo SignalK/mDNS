@@ -112,6 +112,17 @@ class ConflictCounter {
  * @param  {ResourceRecords[]} records
  * @param  {ResourceRecords[]} bridgeable
  */
+/**
+ * The name with the suffix, shortened so that it fits in one DNS label of 63
+ * bytes (RFC 1035 2.3.4). The name is cut at whole characters, never inside
+ * one; a name that fits stays as it is.
+ */
+function fitLabel(name: string, suffix: string, max = 63) {
+  const chars = Array.from(name)
+  while (chars.length && Buffer.byteLength(chars.join('') + suffix) > max) chars.pop()
+  return chars.join('') + suffix
+}
+
 export class Responder extends StateMachine {
   constructor(intf: NetworkInterface, records: ResourceRecord[], bridgeable?: ResourceRecord[]) {
     super()
@@ -507,17 +518,12 @@ export class Responder extends StateMachine {
   _rename(label: string) {
     if (this._isHostname) {
       const match = /^(.*)-(\d+)$/.exec(label)
-      return match ? `${match[1]}-${parseInt(match[2], 10) + 1}` : `${label}-2`
+      return match ? fitLabel(match[1], `-${parseInt(match[2], 10) + 1}`) : fitLabel(label, '-2')
     }
 
-    const re = /\((\d+)\)$/ // match ' (#)'
-
-    function nextSuffix(_match: string, n: string) {
-      const next = parseInt(n, 10) + 1
-      return `(${next})`
-    }
-
-    return re.test(label) ? label.replace(re, nextSuffix) : label + ' (2)'
+    // 'Name (2)' -> 'Name (3)'
+    const match = /^(.*)\((\d+)\)$/.exec(label)
+    return match ? fitLabel(match[1], `(${parseInt(match[2], 10) + 1})`) : fitLabel(label, ' (2)')
   }
 
   /**
