@@ -112,6 +112,11 @@ class ConflictCounter {
  * @param  {ResourceRecords[]} records
  * @param  {ResourceRecords[]} bridgeable
  */
+/** The number after `n`, exact for any number of digits. */
+function next(n: string) {
+  return (BigInt(n) + 1n).toString()
+}
+
 /**
  * The name with the suffix, shortened so that it fits in one DNS label of 63
  * bytes (RFC 1035 2.3.4). The name is cut at whole characters, never inside
@@ -518,12 +523,12 @@ export class Responder extends StateMachine {
   _rename(label: string) {
     if (this._isHostname) {
       const match = /^([\s\S]*)-(\d+)$/.exec(label)
-      return match ? fitLabel(match[1], `-${parseInt(match[2], 10) + 1}`) : fitLabel(label, '-2')
+      return match ? fitLabel(match[1], `-${next(match[2])}`) : fitLabel(label, '-2')
     }
 
     // 'Name (2)' -> 'Name (3)'
     const match = /^([\s\S]*)\((\d+)\)$/.exec(label)
-    return match ? fitLabel(match[1], `(${parseInt(match[2], 10) + 1})`) : fitLabel(label, ' (2)')
+    return match ? fitLabel(match[1], `(${next(match[2])})`) : fitLabel(label, ' (2)')
   }
 
   /**

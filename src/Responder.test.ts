@@ -419,6 +419,13 @@ describe('Responder', () => {
       }
     })
 
+    it('should count up suffixes past the precision of a number', () => {
+      const host = harness([new ARecord({ name: 'host.local.', address: '1.1.1.1' })]).responder
+
+      expect(host._rename('host-9007199254740992')).to.equal('host-9007199254740993')
+      expect(responder._rename('Name (9007199254740992)')).to.equal('Name (9007199254740993)')
+    })
+
     it('should keep short dotted names as they are', () => {
       expect(responder._rename('Dr. Möwe 2')).to.equal('Dr. Möwe 2 (2)')
     })
