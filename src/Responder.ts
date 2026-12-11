@@ -517,12 +517,12 @@ export class Responder extends StateMachine {
    */
   _rename(label: string) {
     if (this._isHostname) {
-      const match = /^(.*)-(\d+)$/.exec(label)
+      const match = /^([\s\S]*)-(\d+)$/.exec(label)
       return match ? fitLabel(match[1], `-${parseInt(match[2], 10) + 1}`) : fitLabel(label, '-2')
     }
 
     // 'Name (2)' -> 'Name (3)'
-    const match = /^(.*)\((\d+)\)$/.exec(label)
+    const match = /^([\s\S]*)\((\d+)\)$/.exec(label)
     return match ? fitLabel(match[1], `(${parseInt(match[2], 10) + 1})`) : fitLabel(label, ' (2)')
   }
 

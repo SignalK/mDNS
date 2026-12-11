@@ -409,6 +409,16 @@ describe('Responder', () => {
       expect(host._rename('h'.repeat(61) + '-9')).to.equal('h'.repeat(60) + '-10')
     })
 
+    it('should count up names that hold a line or paragraph separator', () => {
+      for (const separator of ['\u2028', '\u2029']) {
+        const name = 'A' + separator + 'a'.repeat(55)
+        const renamed = responder._rename(name)
+
+        expect(renamed).to.equal(name + ' (2)')
+        expect(responder._rename(renamed)).to.equal(name + ' (3)')
+      }
+    })
+
     it('should keep short dotted names as they are', () => {
       expect(responder._rename('Dr. Möwe 2')).to.equal('Dr. Möwe 2 (2)')
     })
