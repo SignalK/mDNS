@@ -234,7 +234,7 @@ export class Browser extends EventEmitter {
   private _startQuery() {
     let name = misc.fqdn(this._serviceName, this._protocol, this._domain)
 
-    if (this._subtype) name = misc.fqdn(this._subtype, '_sub', name)
+    if (this._subtype) name = misc.fqdn(misc.escapeLabel(this._subtype), '_sub', name)
 
     const question = { name, qtype: RType.PTR }
 

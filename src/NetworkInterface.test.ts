@@ -12,6 +12,7 @@ chai.use(sinonChai)
 import { Packet } from './Packet.js'
 import { PTRRecord, SRVRecord, TXTRecord } from './ResourceRecord.js'
 import { QueryRecord } from './QueryRecord.js'
+import { RType } from './constants.js'
 import { NetworkInterface } from './NetworkInterface.js'
 
 import * as Fake from './test-mocks.js'
@@ -723,13 +724,18 @@ describe('NetworkInterface', function () {
   describe('#_onMessage()', function () {
     const msg = new Packet().toBuffer()
     const rinfo: dgram.RemoteInfo = {
-      address: '1.1.1.1',
+      address: '192.168.1.20',
       port: 5353,
       family: 'IPv4',
       size: 0
     }
 
     const PacketConstructor = sinon.stub()
+
+    // an earlier sinon.resetBehavior() also cleared the host's interfaces
+    beforeEach(() => {
+      ;(Platform.getNetworkInterfaces as sinon.SinonStub).returns(interfaceAddresses)
+    })
 
     function harness(packet: Packet) {
       class NetworkInterfaceWithMocks extends NetworkInterface {
@@ -855,20 +861,112 @@ describe('NetworkInterface', function () {
       })
     })
 
-    it('should take packets from any network on the shared interface', function () {
-      const networkInterface = new NetworkInterface()
-      const onQuery = sinon.spy()
-      networkInterface.on('query', onQuery)
-
+    describe('on the shared interface', () => {
+      const stub = Platform.getNetworkInterfaces as sinon.SinonStub
       const query = new Packet().setQuestions([new QueryRecord({ name: 'TXT' })]).toBuffer()
-      networkInterface._onMessage(query, {
-        address: '10.0.0.8',
-        port: 5353,
-        family: 'IPv4',
-        size: 0
+      const answer = new Packet()
+        .setAnswers([new TXTRecord({ name: 'TXT' })])
+        .setResponseBit()
+        .toBuffer()
+
+      const withIPv6 = {
+        ...interfaceAddresses,
+        Lab: [
+          {
+            address: '2001:db8:1::5',
+            netmask: 'ffff:ffff:ffff:ffff::',
+            family: 'IPv6',
+            internal: false
+          }
+        ]
+      }
+
+      afterEach(() => stub.returns(interfaceAddresses))
+
+      function from(address: string): dgram.RemoteInfo {
+        return { address, port: 5353, family: address.includes(':') ? 'IPv6' : 'IPv4', size: 0 }
+      }
+
+      function takes(networkInterface: NetworkInterface, address: string) {
+        const onQuery = sinon.spy()
+        networkInterface.on('query', onQuery)
+        networkInterface._onMessage(query, from(address))
+        networkInterface.off('query', onQuery)
+        return onQuery.called
+      }
+
+      it('should take packets from the networks of the host', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        expect(takes(networkInterface, '192.168.1.20'), 'IPv4 network').to.be.true
+        expect(takes(networkInterface, '169.254.7.7'), 'IPv4 link-local').to.be.true
+        expect(takes(networkInterface, '2001:db8:1::77'), 'IPv6 network').to.be.true
+        expect(takes(networkInterface, 'fe80::99%Wi-Fi'), 'IPv6 link-local').to.be.true
+        expect(takes(networkInterface, 'fe80::99%Ethernet'), 'IPv6 link-local').to.be.true
       })
 
-      expect(onQuery).to.have.been.calledOnce
+      it('should take packets from the host itself', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['192.168.1.5', '127.0.0.1', '2001:db8:1::5', '::1']) {
+          expect(takes(networkInterface, address), address).to.be.true
+        }
+      })
+
+      it('should drop IPv6 packets from other networks', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['2001:db8:2::77', '2a00:1450::1', 'fd00:99::1']) {
+          expect(takes(networkInterface, address), address).to.be.false
+        }
+      })
+
+      // a packet to 224.0.0.251 is from the local link whatever its source
+      // (RFC 6762, section 11), and Node does not tell it from a unicast one
+      it('should take IPv4 packets from any address', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+
+        for (const address of ['10.0.0.8', '192.168.2.20', '203.0.113.9']) {
+          expect(takes(networkInterface, address), address).to.be.true
+        }
+      })
+
+      it('should not cache or pass on answers from other networks', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+        const onAnswer = sinon.spy()
+        networkInterface.on('answer', onAnswer)
+
+        networkInterface._onMessage(answer, from('2001:db8:2::77'))
+
+        expect(onAnswer).to.not.have.been.called
+        expect(networkInterface.cache.size).to.equal(0)
+      })
+
+      it('should follow the networks of the host as they change', function () {
+        stub.returns(withIPv6)
+        const networkInterface = new NetworkInterface()
+        expect(takes(networkInterface, '2001:db8:2::77')).to.be.false
+
+        stub.returns({
+          ...interfaceAddresses,
+          Lab: [
+            {
+              address: '2001:db8:2::5',
+              netmask: 'ffff:ffff:ffff:ffff::',
+              family: 'IPv6',
+              internal: false
+            }
+          ]
+        })
+
+        expect(takes(networkInterface, '2001:db8:2::77')).to.be.true
+        expect(takes(networkInterface, '2001:db8:1::77')).to.be.false
+      })
     })
 
     it('should skip over packets that are invalid', function () {
@@ -882,6 +980,334 @@ describe('NetworkInterface', function () {
       networkInterface._onMessage(msg, rinfo)
 
       expect(networkInterface.emit).to.not.have.been.called
+    })
+  })
+
+  describe('passive observation of failures (RFC 6762, 10.5)', function () {
+    const stub = Platform.getNetworkInterfaces as sinon.SinonStub
+
+    // this host is 192.168.1.5 on Wi-Fi and 10.0.0.5 on a second network
+    const twoNetworks = {
+      'Wi-Fi': [
+        { address: '192.168.1.5', family: 'IPv4', netmask: '255.255.255.0', internal: false },
+        {
+          address: 'fe80::5',
+          family: 'IPv6',
+          netmask: 'ffff:ffff:ffff:ffff::',
+          scopeid: 12,
+          internal: false
+        }
+      ],
+      eth1: [{ address: '10.0.0.5', family: 'IPv4', netmask: '255.255.255.0', internal: false }]
+    }
+
+    beforeEach(() => stub.returns(twoNetworks))
+    afterEach(() => stub.returns(interfaceAddresses))
+
+    const OWNER = '192.168.1.20'
+    const QUERIER = '192.168.1.30'
+    // 120s TTL: a known answer needs at least 60s left to suppress it
+    const printer = new SRVRecord({ name: 'Printer._ipp._tcp.local.', target: 'printer.local.' })
+
+    function from(address: string, port = 5353): dgram.RemoteInfo {
+      return { address, port, family: address.includes(':') ? 'IPv6' : 'IPv4', size: 0 }
+    }
+
+    /** The interface with the printer's SRV heard from its owner 2s ago. */
+    function heard(networkInterface = new NetworkInterface(), owner = OWNER) {
+      const response = new Packet().setAnswers([printer]).setResponseBit()
+      networkInterface._onMessage(response.toBuffer(), from(owner))
+      vi.advanceTimersByTime(2000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+      return networkInterface
+    }
+
+    interface QueryOptions {
+      address?: string
+      port?: number
+      QU?: boolean
+      TC?: boolean
+      knownAnswers?: SRVRecord[]
+    }
+
+    function query(networkInterface: NetworkInterface, options: QueryOptions = {}) {
+      const { address = QUERIER, port = 5353, QU = false, TC = false, knownAnswers = [] } = options
+      const question = new QueryRecord({ name: printer.name, qtype: printer.rrtype, QU })
+      const packet = new Packet().setQuestions([question]).setAnswers(knownAnswers)
+      packet.header.TC = TC ? 1 : 0
+
+      networkInterface._onMessage(packet.toBuffer(), from(address, port))
+    }
+
+    /** Sends a query at each of these times, in ms from now. */
+    function queriesAt(
+      networkInterface: NetworkInterface,
+      times: number[],
+      options: QueryOptions = {}
+    ) {
+      let now = 0
+      times.forEach((time) => {
+        vi.advanceTimersByTime(time - now)
+        now = time
+        query(networkInterface, options)
+      })
+    }
+
+    // a browser's first queries: 1s apart, then doubling (RFC 6762, section 5.2)
+    const BROWSING = [0, 1000, 3000, 7000]
+
+    /** A browser's first four queries, then 11s after the first: past the wait. */
+    function leftUnanswered(networkInterface: NetworkInterface, options: QueryOptions = {}) {
+      queriesAt(networkInterface, BROWSING, options)
+      vi.advanceTimersByTime(4000)
+    }
+
+    it('should flush a record when four queries for it go unanswered for 10s', () => {
+      const networkInterface = heard()
+      const expired = sinon.spy()
+      networkInterface.cache.on('expired', expired)
+
+      queriesAt(networkInterface, BROWSING)
+      vi.advanceTimersByTime(2900)
+      expect(networkInterface.cache.has(printer)).to.be.true
+
+      // 10s after the first query it expires in 1s, as after a goodbye
+      vi.advanceTimersByTime(1100)
+      expect(networkInterface.cache.has(printer)).to.be.false
+      expect(expired).to.have.been.calledOnce
+      expect(expired.firstCall.args[0].hash).to.equal(printer.hash)
+    })
+
+    it('should keep a record its owner answers for', () => {
+      const networkInterface = heard()
+
+      queriesAt(networkInterface, BROWSING)
+      vi.advanceTimersByTime(120)
+      const response = new Packet().setAnswers([printer]).setResponseBit()
+      networkInterface._onMessage(response.toBuffer(), from(OWNER))
+      vi.advanceTimersByTime(10_000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should keep a record when three queries go unanswered', () => {
+      const networkInterface = heard()
+
+      // a lossy network may swallow a live device's answers now and then
+      queriesAt(networkInterface, [0, 1000, 3000])
+      vi.advanceTimersByTime(9000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count the copies of a query over IPv4 and IPv6 once', () => {
+      const networkInterface = heard()
+
+      // three queries 1s apart, each sent over IPv4 and IPv6
+      ;[0, 1000, 1000].forEach((wait) => {
+        vi.advanceTimersByTime(wait)
+        query(networkInterface)
+        query(networkInterface, { address: 'fe80::30%Wi-Fi' })
+      })
+      vi.advanceTimersByTime(10_000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count queries over IPv6 from the same network', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: 'fe80::30%Wi-Fi' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not count QU questions, which may be answered by unicast', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { QU: true })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count legacy queries, which are answered by unicast', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { port: 49152 })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count truncated queries, whose known answers continue elsewhere', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { TC: true })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries that list it as a known answer', () => {
+      const networkInterface = heard()
+      const known = new SRVRecord({ name: printer.name, target: printer.target, ttl: 60 })
+
+      leftUnanswered(networkInterface, { knownAnswers: [known] })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should count queries that list it with less than half its TTL left', () => {
+      const networkInterface = heard()
+      const known = new SRVRecord({ name: printer.name, target: printer.target, ttl: 59 })
+
+      leftUnanswered(networkInterface, { knownAnswers: [known] })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not count queries from this host', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: '192.168.1.5' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries from another network of the shared interface', () => {
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface, { address: '10.0.0.30' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should not count queries from networks the host is not on', () => {
+      const networkInterface = heard(new NetworkInterface(), '172.16.0.20')
+
+      leftUnanswered(networkInterface, { address: '172.16.0.30' })
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should flush a record when four ANY queries for its name go unanswered', () => {
+      const networkInterface = heard()
+
+      BROWSING.forEach((time, i) => {
+        vi.advanceTimersByTime(time - (BROWSING[i - 1] ?? 0))
+        const question = new QueryRecord({ name: printer.name, qtype: RType.ANY })
+        const packet = new Packet().setQuestions([question])
+        networkInterface._onMessage(packet.toBuffer(), from(QUERIER))
+      })
+      vi.advanceTimersByTime(4000 + 1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not throw on a query for a record it cannot write back', () => {
+      const networkInterface = new NetworkInterface()
+
+      // a TXT answer whose string is 100 bytes of 0xff: read as 100 replacement
+      // characters, which take 300 bytes when written
+      const name = Buffer.from([3, 0x42, 0x61, 0x64, 5, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0]) // Bad.local.
+      const record = Buffer.concat([
+        name,
+        Buffer.from([0, RType.TXT, 0, 1, 0, 0, 0, 120, 0, 101, 100]),
+        Buffer.alloc(100, 0xff)
+      ])
+      const header = Buffer.from([0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+      networkInterface._onMessage(Buffer.concat([header, record]), from(OWNER))
+      vi.advanceTimersByTime(2000)
+
+      const [txt] = networkInterface.cache.toArray()
+      expect(txt).to.be.instanceof(TXTRecord)
+      expect(() => txt.rdataLength()).to.throw(RangeError)
+
+      const question = new QueryRecord({ name: 'Bad.local.', qtype: RType.TXT })
+      const packet = new Packet().setQuestions([question])
+      expect(() => networkInterface._onMessage(packet.toBuffer(), from(QUERIER))).to.not.throw()
+    })
+
+    it('should not count queries when two interfaces share the subnet', () => {
+      // separate links may use the same subnet: an address on it names neither
+      stub.returns({
+        ...twoNetworks,
+        eth1: [
+          { address: '192.168.1.6', family: 'IPv4', netmask: '255.255.255.0', internal: false }
+        ]
+      })
+      const networkInterface = heard()
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should never flush a record heard from this host', () => {
+      const networkInterface = heard(new NetworkInterface(), '192.168.1.5')
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should never flush a record this interface multicast itself', () => {
+      const networkInterface = heard()
+      ;(networkInterface as any)._history.add(printer)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should flush records on a named interface', () => {
+      const named = new NetworkInterface('Wi-Fi', '192.168.1.5')
+      ;(named as any)._subnets = (named as any)._ownSubnets() // as when bound
+      const networkInterface = heard(named)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.false
+    })
+
+    it('should not count queries on a named interface when another link has its subnet', () => {
+      // Linux hands the group packets of every link to each socket in the group
+      stub.returns({
+        ...twoNetworks,
+        eth1: [
+          { address: '192.168.1.6', family: 'IPv4', netmask: '255.255.255.0', internal: false }
+        ]
+      })
+      const named = new NetworkInterface('Wi-Fi', '192.168.1.5')
+      ;(named as any)._subnets = (named as any)._ownSubnets() // as when bound
+      const networkInterface = heard(named)
+
+      leftUnanswered(networkInterface)
+      vi.advanceTimersByTime(1000)
+
+      expect(networkInterface.cache.has(printer)).to.be.true
+    })
+
+    it('should stop waiting for answers when the interface stops', () => {
+      const networkInterface = heard()
+
+      query(networkInterface)
+      networkInterface.stop()
+
+      expect((networkInterface.cache as any)._unanswered.size).to.equal(0)
+      expect((networkInterface.cache as any)._poofTimers.count()).to.equal(0)
     })
   })
 
@@ -1196,6 +1622,71 @@ describe('NetworkInterface', function () {
       networkInterface.send(packet, undefined, callback)
 
       expect(networkInterface.hasRecentlySent(answer)).to.be.true
+    })
+
+    it('should note which response sent an answer last', function () {
+      const { networkInterface } = harness()
+
+      expect(networkInterface.lastSentBy(answer)).to.be.undefined
+
+      const first = new Packet().setResponseBit().setAnswers([answer])
+      first.sender = 'one'
+      networkInterface.send(first, undefined, callback)
+      expect(networkInterface.lastSentBy(answer)).to.equal('one')
+
+      const second = new Packet().setResponseBit().setAnswers([answer])
+      second.sender = 'two'
+      networkInterface.send(second, undefined, callback)
+      expect(networkInterface.lastSentBy(answer)).to.equal('two')
+    })
+
+    it('should forget the sender once the history lets the record go', () => {
+      vi.useFakeTimers()
+      try {
+        const { networkInterface } = harness()
+        const shortLived = new TXTRecord({ name: 'Short Lived', ttl: 2 })
+
+        for (const round of ['before', 'after a stop']) {
+          const packet = new Packet().setResponseBit().setAnswers([shortLived])
+          packet.sender = 'one'
+          networkInterface.send(packet, undefined, callback)
+          expect(networkInterface.lastSentBy(shortLived), round).to.equal('one')
+
+          vi.advanceTimersByTime(2 * 1000 + 100)
+
+          expect(networkInterface.lastSentBy(shortLived), round).to.be.undefined
+          expect((networkInterface as any)._sentBy.size, round).to.equal(0)
+
+          // stop() clears the history and its listeners; sending again has to
+          // keep the cleanup working
+          ;(networkInterface as any)._history.clear()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('should not keep a sender for a goodbye of a record it never sent', () => {
+      const { networkInterface } = harness()
+      const goodbye = new TXTRecord({ name: 'Never Sent', ttl: 0 })
+
+      const packet = new Packet().setResponseBit().setAnswers([goodbye])
+      packet.sender = 'one'
+      networkInterface.send(packet, undefined, callback)
+
+      expect(networkInterface.lastSentBy(goodbye)).to.be.undefined
+      expect((networkInterface as any)._sentBy.size).to.equal(0)
+    })
+
+    it('should keep the sender when it splits a packet on EMSGSIZE', () => {
+      const { networkInterface, socket } = harness()
+      socket.send.onFirstCall().yields(Object.assign(new Error(), { code: 'EMSGSIZE' }))
+
+      const packet = new Packet().setResponseBit().setAnswers([answer])
+      packet.sender = 'one'
+      networkInterface.send(packet)
+
+      expect(networkInterface.lastSentBy(answer)).to.equal('one')
     })
 
     it('should split packet and resend on EMSGSIZE', () => {

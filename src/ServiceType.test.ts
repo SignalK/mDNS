@@ -273,6 +273,14 @@ describe('ServiceType', () => {
     })
   })
 
+  describe('#dnsNames', () => {
+    it('should escape a dot in a subtype label', () => {
+      const type = new ServiceType(['_http', '_tcp', 'sub.type', '_printer'])
+
+      expect(type.dnsNames).to.eql(['sub\\.type._sub._http._tcp', '_printer._sub._http._tcp'])
+    })
+  })
+
   describe('::tcp()', () => {
     it('should throw error if service is missing / is not a string', () => {
       expect(ServiceType.tcp.bind(null)).to.throw(Error)

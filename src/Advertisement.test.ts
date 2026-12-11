@@ -16,6 +16,7 @@ import {
   TXTRecord
 } from './ResourceRecord.js'
 import { Packet } from './Packet.js'
+import { QueryRecord } from './QueryRecord.js'
 import { AdvertisementOptions, Advertisement as RealAdvertisement } from './Advertisement.js'
 
 import * as Fake from './test-mocks.js'
@@ -381,6 +382,27 @@ describe('Advertisement', () => {
     )
   })
 
+  describe('a restart during the hostname probe', () => {
+    it('should still call the start callback', async () => {
+      const { ad, responder } = harness('_http._tcp', 1234)
+      sinon.stub(ad as any, '_getDefaultID').resolves()
+      sinon.stub(ad as any, '_makeAddressRecords').returns([])
+      sinon.stub(ad as any, '_advertiseService')
+      responder.stop.callsFake(() => responder.emit('stopped'))
+      const callback = sinon.spy()
+
+      ad.start(callback)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(responder.start).to.have.been.calledOnce // probing the hostname
+
+      sleep.emit('wake')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(callback).to.have.been.calledOnceWith(undefined, 'started')
+      expect(responder.start).to.have.been.calledTwice // the restart probes again
+    })
+  })
+
   describe('#_waitForDefaultID()', () => {
     afterEach(() => vi.useRealTimers())
 
@@ -506,6 +528,18 @@ describe('Advertisement', () => {
       })
     )
 
+    it('should reject with Cancelled when the responder stops before probing finished', async () => {
+      const { ad, responder } = harness('_http._tcp', 1234)
+      sinon.stub(ad as any, '_makeAddressRecords').returns([])
+
+      const advertising = (ad as any)._advertiseHostname()
+      responder.emit('stopped')
+
+      const err = await advertising.catch((e: Error) => e)
+      expect(err).to.be.an('error')
+      expect(err.constructor.name).to.equal('Cancelled')
+    })
+
     it('should handle rename events with _onHostRename', () => {
       const { ad, responder } = harness('_http._tcp', 1234)
 
@@ -602,6 +636,22 @@ describe('Advertisement', () => {
 
       responder.emit('rename', 'Instance (2)')
     })
+
+    it('should escape a dot in a renamed instance only in the id', () => {
+      const { ad, responder } = harness('_http._tcp', 1234, { name: 'Dr. Möwe 2' })
+      const renamed = sinon.spy()
+      ad.on('instanceRenamed', renamed)
+
+      ;(ad as any)._hostnameResponder = Fake.Responder()
+      sinon.stub(ad as any, '_makeServiceRecords').returns([])
+
+      ;(ad as any)._advertiseService()
+      responder.emit('rename', 'Dr. Möwe 2 (2)')
+
+      expect(renamed).to.have.been.calledOnceWith('Dr. Möwe 2 (2)')
+      expect(ad.instanceName).to.equal('Dr. Möwe 2 (2)')
+      expect(ad.id).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
+    })
   })
 
   describe('#_makeAddressRecords()', () => {
@@ -689,6 +739,48 @@ describe('Advertisement', () => {
 
       expect(records[5]).to.be.instanceOf(PTRRecord)
       expect(records[5].name).to.equal('_printer._sub._http._tcp.local.')
+    })
+
+    it('should put an instance name with a dot on the wire as one label', () => {
+      const { ad } = harness('_http._tcp', 1234, { name: 'Dr. Möwe 2', subtypes: ['_printer'] })
+      const fullname = 'Dr\\. Möwe 2._http._tcp.local.'
+
+      const hostnameResponder = Fake.Responder()
+      hostnameResponder.getRecords.returns([])
+      const records: ResourceRecord[] = (ad as any)._makeServiceRecords(hostnameResponder)
+
+      expect(ad.id).to.equal(fullname)
+      expect(ad.instanceName).to.equal('Dr. Möwe 2')
+
+      // a probe asks for the name and carries the unique records, an announcement
+      // carries all of them
+      const probe = new Packet()
+        .setQuestions([new QueryRecord({ name: fullname })])
+        .setAuthorities(records.filter((record) => record.isUnique))
+      const announcement = new Packet().setResponseBit().setAnswers(records)
+
+      for (const packet of [probe, announcement]) {
+        const wire = packet.toBuffer()
+        expect(wire.includes(Buffer.from('\x0bDr. Möwe 2'))).to.be.true
+
+        // read back, a dot inside a label comes back escaped
+        const read = new Packet(wire)
+        const names = [...read.questions, ...read.answers, ...read.authorities].map((record) =>
+          record instanceof PTRRecord ? record.PTRDName : record.name
+        )
+        expect(names.filter((name) => name === fullname)).to.have.lengthOf(packet === probe ? 4 : 5)
+      }
+    })
+
+    it('should escape a backslash in the host name of the SRV target', () => {
+      const { ad } = harness('_http._tcp', 1234, { name: 'Instance', host: 'back\\slash' })
+
+      const hostnameResponder = Fake.Responder()
+      hostnameResponder.getRecords.returns([])
+      const records: ResourceRecord[] = (ad as any)._makeServiceRecords(hostnameResponder)
+
+      expect((records[0] as SRVRecord).target).to.equal('back\\\\slash.local.')
+      expect(ad.hostname).to.equal('back\\slash')
     })
 
     it('should give SRV/NSEC 120 seconds and TXT/PTR 75 minutes by default', () => {
@@ -839,6 +931,16 @@ describe('Advertisement', () => {
       expect(ad.instanceName).to.equal('Boat (2)')
       expect(ad.id).to.equal('Boat (2)._http._tcp.local.')
       expect(ad.hostname).to.equal('host-2')
+    })
+
+    it('should escape a dot in an instance renamed on an interface only in the id', () => {
+      const { ad, children } = fanOut({ name: 'Dr. Möwe 2' })
+
+      ad.start()
+      children[0]!.emit('instanceRenamed', 'Dr. Möwe 2 (2)')
+
+      expect(ad.instanceName).to.equal('Dr. Möwe 2 (2)')
+      expect(ad.id).to.equal('Dr\\. Möwe 2 (2)._http._tcp.local.')
     })
 
     it('should keep running while one interface has failed', () => {
