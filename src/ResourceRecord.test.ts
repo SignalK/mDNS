@@ -706,6 +706,16 @@ describe('ResourceRecord', function () {
     })
   })
 
+  describe('#rdataLength', function () {
+    it('should return the length of the rdata in bytes', function () {
+      expect(new ARecord({ name: 'Target', address: '1.2.3.4' }).rdataLength()).to.equal(4)
+      expect(new AAAARecord({ name: 'Target', address: '::1' }).rdataLength()).to.equal(16)
+      // priority, weight, port and "\x04host\x05local\x00"
+      const srv = new SRVRecord({ name: 'Instance', target: 'host.local.', port: 80 })
+      expect(srv.rdataLength()).to.equal(6 + 12)
+    })
+  })
+
   describe('#conflictsWith', function () {
     const SRV_1 = new SRVRecord({ name: 'Same', target: 'Something' })
     const SRV_2 = new SRVRecord({ name: 'Same', target: 'Else' })
