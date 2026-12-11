@@ -112,14 +112,23 @@ export class ServiceResolver extends StateMachine {
     resolved: {
       enter: () => {
         // [debug]: Service is resolved;
+        // Resolved again after a change that needed new records (a new
+        // target, say): listeners of the first 'resolved' learn it as an update.
+        const changed = this._reported !== undefined && this._reported !== this._snapshot()
+        this._reported = this._snapshot()
+
         this.emit('resolved')
+        if (changed) this.emit('updated')
       },
 
       incomingRecords: (records: ResourceRecord[]) => {
         const wasUpdated = this._processRecords(records)
 
         if (!this.isResolved()) this.transition('unresolved')
-        else if (wasUpdated) this.emit('updated')
+        else if (wasUpdated) {
+          this._reported = this._snapshot()
+          this.emit('updated')
+        }
       },
 
       reissue: (record: ReissueRecord) => {
@@ -305,10 +314,15 @@ export class ServiceResolver extends StateMachine {
    * should ignore those.
    */
   _onExpired(record: ResourceRecord) {
-    // PTR/SRV: transition to stopped, service is down
-    const isDown =
-      record.matches({ rrtype: RType.SRV, name: this.fullname }) ||
-      record.matches({ rrtype: RType.PTR, name: this.ptrname, PTRDName: this.fullname })
+    // PTR: transition to stopped, service is down
+    const isDown = record.matches({
+      rrtype: RType.PTR,
+      name: this.ptrname,
+      PTRDName: this.fullname
+    })
+
+    // SRV: transition to stopped if it was the last SRV of the service
+    const isSRV = record.matches({ rrtype: RType.SRV, name: this.fullname })
 
     // A/AAAA: remove address & transition to unresolved if none are left
     const isAddress =
@@ -321,6 +335,31 @@ export class ServiceResolver extends StateMachine {
     if (isDown) {
       //debug('Service expired, resolver going down. (%s)', record);
       this.transition('stopped')
+    }
+
+    if (isSRV) {
+      // A device that changes its port or host name announces a new SRV with
+      // the cache-flush bit, which makes the old one expire 1s later (RFC 6762
+      // section 10.2). That is no goodbye: the service is only down when no
+      // SRV for it is left. Otherwise the one that is left is the service now.
+      // Any SRV still in the cache counts, however little of its TTL is left.
+      const left = this._interface.cache.find(
+        new QueryRecord({ name: this.fullname, qtype: RType.SRV }),
+        0
+      ) as SRVRecord[]
+
+      if (!left || !left.length) this.transition('stopped')
+      else if (!left.some((srv) => srv.port === this.port && srv.target === this.target)) {
+        // The SRV in use is gone: take the freshest one left (most TTL left),
+        // with the addresses of its target that are already cached, so a new
+        // target resolves at once.
+        const next = left.reduce((a, b) => (b.ttl > a.ttl ? b : a))
+        const addresses = [RType.A, RType.AAAA].flatMap((qtype) =>
+          this._interface.cache.find(new QueryRecord({ name: next.target, qtype }), 0)
+        )
+        this.handle('incomingRecords', [next, ...addresses])
+      }
+      // else the SRV in use is still cached and stays the service
     }
 
     if (isAddress) {
@@ -376,6 +415,16 @@ export class ServiceResolver extends StateMachine {
     if (AAAAs.length) AAAAs.forEach((AAAA) => this._processAddress(AAAA))
 
     return this._changed
+  }
+
+  /** The service data as last reported by 'resolved' or 'updated'. */
+  private _reported?: string
+
+  private _snapshot() {
+    // sorted, so that the same addresses or TXT entries in another order are
+    // the same data
+    const txt = this.txtRaw && Object.entries(this.txtRaw).sort(([a], [b]) => (a < b ? -1 : 1))
+    return JSON.stringify([this.target, this.port, [...this.addresses].sort(), txt])
   }
 
   /**
