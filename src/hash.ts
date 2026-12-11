@@ -14,9 +14,20 @@ function stringify(val: unknown): string {
 
   if (Array.isArray(val)) return `[${val.map(stringify)}]`
 
-  if (typeof val === 'object' && val !== null && `${String(val)}` === '[object Object]') {
+  // the type tag, not String(val): an object with its own toString or
+  // valueOf, like a TXT key of that name, cannot be turned into a string
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    Object.prototype.toString.call(val) === '[object Object]'
+  ) {
+    // keys are compared in lower case, so sort them that way too: {B, a} and
+    // {b, A} must give the same string
+    const lower = (key: string) => key.toLowerCase()
     const str = Object.keys(val)
-      .sort()
+      .sort((a, b) =>
+        lower(a) < lower(b) ? -1 : lower(a) > lower(b) ? 1 : a < b ? -1 : a > b ? 1 : 0
+      )
       .map((key) => stringify(key) + ':' + stringify((val as Record<string, unknown>)[key]))
       .join(',')
 
