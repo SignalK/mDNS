@@ -521,14 +521,20 @@ export class Responder extends StateMachine {
    * with Bonjour and Avahi.
    */
   _rename(label: string) {
-    if (this._isHostname) {
-      const match = /^([\s\S]*)-(\d+)$/.exec(label)
-      return match ? fitLabel(match[1], `-${next(match[2])}`) : fitLabel(label, '-2')
-    }
+    // 'host' -> 'host-2' -> 'host-3', 'Name' -> 'Name (2)' -> 'Name (3)'
+    const [pattern, format, first]: [RegExp, (n: string) => string, string] = this._isHostname
+      ? [/^([\s\S]*)-(\d+)$/, (n) => `-${n}`, '-2']
+      : [/^([\s\S]*)\((\d+)\)$/, (n) => `(${n})`, ' (2)']
 
-    // 'Name (2)' -> 'Name (3)'
-    const match = /^([\s\S]*)\((\d+)\)$/.exec(label)
-    return match ? fitLabel(match[1], `(${next(match[2])})`) : fitLabel(label, ' (2)')
+    const match = pattern.exec(label)
+    const suffix = match ? format(next(match[2])) : first
+
+    // a suffix too long for a label on its own starts over from the first one
+    if (!match || Buffer.byteLength(suffix) > 63) return fitLabel(label, first)
+
+    // and so does one that leaves no room for any of the name before it
+    const renamed = fitLabel(match[1], suffix)
+    return match[1] && renamed === suffix ? fitLabel(label, first) : renamed
   }
 
   /**

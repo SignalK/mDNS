@@ -426,6 +426,22 @@ describe('Responder', () => {
       expect(responder._rename('Name (9007199254740992)')).to.equal('Name (9007199254740993)')
     })
 
+    it('should start over when the next suffix alone does not fit in a label', () => {
+      const name = '(' + '9'.repeat(61) + ')' // 63 bytes, all suffix
+      const renamed = responder._rename(name)
+
+      expect(Buffer.byteLength(renamed)).to.be.at.most(63)
+      expect(renamed).to.equal('(' + '9'.repeat(58) + ' (2)')
+
+      const host = harness([new ARecord({ name: 'host.local.', address: '1.1.1.1' })]).responder
+      const hostname = 'h-' + '9'.repeat(61)
+      expect(host._rename(hostname)).to.equal('h-' + '9'.repeat(59) + '-2')
+    })
+
+    it('should still count up a name that is only a suffix', () => {
+      expect(responder._rename('(2)')).to.equal('(3)')
+    })
+
     it('should keep short dotted names as they are', () => {
       expect(responder._rename('Dr. Möwe 2')).to.equal('Dr. Möwe 2 (2)')
     })
